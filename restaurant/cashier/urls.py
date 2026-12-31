@@ -2,6 +2,7 @@ from django.urls import include, path
 from rest_framework.routers import SimpleRouter
 
 from .billing import Collect
+from .items import BillItems
 from .history import Payments, PrintBill, Reconcile, Register, UpiCode
 from .views import Events, Orders, Payment, RoundUpdate
 
@@ -13,6 +14,7 @@ urlpatterns = [
     path("collections/<uuid:request_id>/", Reconcile.as_view()),
     path("register/", Register.as_view()),
     path("payments/", Payments.as_view()),
+    path("orders/<int:pk>/items/", BillItems.as_view()),
     path("orders/<int:pk>/receipt/", PrintBill.as_view()),
     path("orders/<int:pk>/upi-qr/", UpiCode.as_view()),
     path("orders/<int:pk>/rounds/<int:batch_id>/", RoundUpdate.as_view()),

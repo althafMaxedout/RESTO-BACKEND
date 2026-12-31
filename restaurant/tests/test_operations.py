@@ -66,6 +66,61 @@ class OperationsTests(APITestCase):
         self.assertEqual(response.status_code, expected, response.content)
         return response.json()
 
+    def test_register_tools_are_independent_and_scoped(self):
+        account = f"cashiers/{self.cashier.pk}/"
+        order = self.send()
+        items = f'orders/{order["id"]}/items/'
+        menu = {"name": "New product", "price": "2.00", "category": "Breakfast"}
+        self.client.force_authenticate(self.other)
+        self.patch(account, {"can_add_products": True}, 404)
+        self.assertEqual(self.client.get("/api/" + items).status_code, 404)
+        self.client.force_authenticate(self.owner)
+        self.patch(account, {"can_view_tables": False, "can_transfer": True})
+        self.cashier.refresh_from_db()
+        self.client.force_authenticate(self.cashier)
+        permissions = self.client.get("/api/register/").json()["permissions"]
+        for key in ("view_tables", "transfer", "add_products", "add_items"):
+            self.assertFalse(permissions[key])
+        for path in ["tables/", f"tables/{self.seat.table_id}/", items]:
+            self.assertEqual(self.client.get("/api/" + path).status_code, 403)
+        self.post(f'orders/{order["id"]}/transfer/', {"seat_id": self.second.pk}, 403)
+        self.post("products/", menu, 403)
+        self.patch(f'products/{self.product["id"]}/', {"price": "0.05"}, 403)
+        self.patch(account, {"can_add_items": True}, 403)
+        self.assertEqual(self.client.get("/api/orders/").json()["count"], 1)
+        self.client.force_authenticate(self.owner)
+        self.patch(account, {"can_add_products": True, "can_view_tables": True})
+        self.cashier.refresh_from_db()
+        self.client.force_authenticate(self.cashier)
+        self.post("products/", menu, 201)
+        self.post(items, {}, 403)
+        self.assertEqual(self.client.get("/api/tables/").status_code, 200)
+
+    def test_cashier_round_uses_existing_bill_prices_stock_and_request_id(self):
+        order = self.served(self.seat)
+        path = f'orders/{order["id"]}/items/'
+        self.patch(f"cashiers/{self.cashier.pk}/", {"can_add_items": True, "can_view_tables": False})
+        self.cashier.refresh_from_db()
+        self.client.force_authenticate(self.cashier)
+        self.post("products/", {}, 403)
+        menu = self.client.get("/api/" + path).json()
+        self.assertEqual([item["id"] for item in menu], [self.product["id"]])
+        selection = {**self.selection, "expected_price": "11.60"}
+        payload = {"request_id": str(uuid4()), "last_round": order["rounds"][0]["id"], "items": [selection]}
+        self.post(path, {**payload, "items": [{**selection, "expected_price": "0.01"}]}, 409)
+        self.post(path, {**payload, "items": [{**selection, "quantity": 9}]}, 400)
+        self.post(path, payload, 204)
+        self.post(path, payload, 204)
+        self.post(path, {**payload, "items": [{**selection, "quantity": 1}]}, 409)
+        self.post(path, {**payload, "request_id": str(uuid4())}, 409)
+        self.assertEqual(Product.objects.get(pk=self.product["id"]).quantity, 6)
+        bill = self.client.get(f'/api/orders/{order["id"]}/').json()
+        self.assertEqual(len(bill["rounds"]), 2)
+        self.assertEqual(bill["rounds"][-1]["status"], "accepted")
+        self.assertEqual(bill["total"], "46.40")
+        self.assertEqual(bill["events"][-1]["actor_id"], self.cashier.pk)
+        self.post(f'orders/{order["id"]}/payment/', {"method":"cash", "amount":"46.40"}, 409)
+
     def served(self, seat):
         order = self.send(seat)
         path = f'orders/{order["id"]}/rounds/{order["rounds"][0]["id"]}/'

@@ -77,10 +77,11 @@ class PlatformRestaurantDetails(RestaurantSerializer):
 
 
 class PlatformRestaurant(PlatformRestaurantDetails):
+    registered_at = serializers.DateTimeField(read_only=True, allow_null=True)
     owner = serializers.SerializerMethodField()
 
     class Meta(PlatformRestaurantDetails.Meta):
-        fields = [*PlatformRestaurantDetails.Meta.fields, "owner"]
+        fields = [*PlatformRestaurantDetails.Meta.fields, "owner", "registered_at"]
 
     @extend_schema_field(OwnerAccount(allow_null=True))
     def get_owner(self, restaurant):
@@ -100,3 +101,21 @@ class ProvisionRequest(PlatformRestaurantDetails):
             *[field for field in PlatformRestaurantDetails.Meta.fields if field != "requires_location"],
             "owner_email", "owner_first_name", "owner_last_name", "owner_password", "confirm_password",
         ]
+
+
+class DirectoryFilters(serializers.Serializer):
+    search = serializers.CharField(max_length=150, required=False, allow_blank=True)
+    ordering = serializers.ChoiceField(choices=["open", "paused"], required=False)
+    access = serializers.ChoiceField(choices=["assigned", "unassigned", "active", "disabled"], required=False)
+    sort = serializers.ChoiceField(choices=["name", "-name", "recent", "oldest"], required=False)
+
+
+class PlatformOverview(serializers.Serializer):
+    total = serializers.IntegerField()
+    enabled = serializers.IntegerField()
+    active = serializers.IntegerField()
+    disabled = serializers.IntegerField()
+    today = serializers.DateField()
+    coverage = serializers.IntegerField()
+    registrations = serializers.DictField(child=serializers.IntegerField())
+    recent = PlatformRestaurant(many=True)

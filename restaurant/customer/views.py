@@ -16,7 +16,7 @@ from .serializers import Coordinates, GuestProduct, Submission
 class Menu(PublicView):
     @extend_schema(summary="Identify a table or seat and load its restaurant’s menu appearance", responses=openapi.seat_label)
     def get(self, request, code):
-        table = DiningTable.objects.filter(qr_code=code, table_qr=True, active=True).select_related("restaurant").first()
+        table = DiningTable.objects.filter(qr_code=code, active=True).select_related("restaurant").first()
         if table:
             return Response({"restaurant": table.restaurant.name, "table": table.number,
                              "appearance": MenuAppearanceSerializer(table.restaurant).data,

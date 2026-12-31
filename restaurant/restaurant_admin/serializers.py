@@ -1,12 +1,11 @@
-from uuid import uuid4
 from django.contrib.auth.password_validation import validate_password
 from django.db import transaction
 from rest_framework import serializers
 from rest_framework.authtoken.models import Token
 
-from ..models import DiningTable, Order, Seat, User
+from ..models import DiningArea, DiningTable, Order, Seat, User
 from ..serializers import StaffSerializer
-from ..services import Conflict, lock_restaurant
+from ..services import Conflict
 
 
 class CashierSerializer(StaffSerializer):
@@ -14,7 +13,8 @@ class CashierSerializer(StaffSerializer):
     email = serializers.EmailField(max_length=254, required=False, allow_blank=True)
 
     class Meta(StaffSerializer.Meta):
-        fields = [*StaffSerializer.Meta.fields, "password"]
+        fields = [*StaffSerializer.Meta.fields, "password", "can_collect", "can_cancel", "can_transfer",
+                  "can_view_totals", "can_reprint"]
         read_only_fields = ["role"]
 
     def validate_email(self, value):
@@ -60,7 +60,27 @@ class SeatSerializer(serializers.ModelSerializer):
         fields = ["id", "number", "open_order_id", "pending_rounds", "occupied_since", "last_order", "unserved", "outstanding"]
 
 
+class AreaSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = DiningArea
+        fields = ["id", "kind", "name"]
+
+    def validate_name(self, value):
+        return " ".join(value.split())
+
+    def validate_kind(self, value):
+        if self.instance and value != self.instance.kind:
+            raise serializers.ValidationError("An area or floor cannot change type.")
+        return value
+
+
 class TableSerializer(serializers.ModelSerializer):
+    floor_id = serializers.IntegerField(source="floor_ref_id", min_value=1, max_value=2**63-1,
+                                        allow_null=True, required=False)
+    area_id = serializers.IntegerField(min_value=1, max_value=2**63-1, allow_null=True, required=False)
+    floor = serializers.CharField(source="floor_ref.name", default="", read_only=True)
+    section = serializers.CharField(source="area.name", default="", read_only=True)
+
     joined_to = serializers.IntegerField(source="joined_to_id", min_value=1, max_value=2**63-1,
                                          allow_null=True, required=False)
     active = serializers.BooleanField(default=True)
@@ -68,9 +88,14 @@ class TableSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = DiningTable
-        fields = ["id", "number", "capacity", "active", "seats", "name", "floor", "section", "waiter", "state", "table_qr", "joined_to"]
+        fields = ["id", "number", "capacity", "active", "seats", "name", "floor", "section", "waiter", "state", "floor_id", "area_id", "joined_to"]
 
     def validate(self, attrs):
+        for field, kind in (("floor_ref_id", DiningArea.Kind.FLOOR), ("area_id", DiningArea.Kind.AREA)):
+            if attrs.get(field) and not DiningArea.objects.filter(
+                pk=attrs[field], restaurant_id=self.context["request"].user.restaurant_id, kind=kind,
+            ).exists():
+                raise serializers.ValidationError({f"{kind}_id": f"Select a {kind} from this restaurant."})
         if not self.instance and attrs.get("joined_to_id"):
             raise serializers.ValidationError("Create the table before joining tables.")
         if self.instance and any(
@@ -82,14 +107,12 @@ class TableSerializer(serializers.ModelSerializer):
 
     @transaction.atomic
     def create(self, validated_data):
-        table = DiningTable.objects.create(qr_code=uuid4(), **validated_data)
+        table = DiningTable.objects.create(**validated_data)
         Seat.objects.bulk_create([Seat(table=table, number=n) for n in range(1, table.capacity + 1)])
         return table
 
     @transaction.atomic
     def update(self, instance, validated_data):
-        lock_restaurant(instance.restaurant_id)
-        instance = DiningTable.objects.get(pk=instance.pk)
         target = validated_data.get("joined_to_id", instance.joined_to_id)
         linked = instance.joined_tables.exists()
         if target and (linked or target == instance.pk or not DiningTable.objects.filter(
@@ -98,8 +121,6 @@ class TableSerializer(serializers.ModelSerializer):
         if (target or linked) and (not validated_data.get("active", instance.active)
                                    or validated_data.get("state", instance.state) != "available"):
             raise Conflict("Separate the tables before changing their service status.")
-        if not instance.qr_code:
-            instance.qr_code = uuid4()
         if (validated_data.get("active") is False or validated_data.get("state", "available") != "available") and (
                 Order.objects.filter(status="open", seat__table=instance).exists() or
                 Order.objects.filter(status="open", origin__table=instance).exists()):

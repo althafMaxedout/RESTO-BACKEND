@@ -21,7 +21,7 @@ flowchart TD
     D -->|Order event pages| Q
 ```
 
-The customer app uses the Django API to verify seat QR codes, load products, and send orders. Browser tab storage holds the cart draft and visit identifier. [Application folders and role architecture](ARCHITECTURE.md)
+The customer app uses the Django API to verify table QR codes and selected seats, load products, and send orders. Browser tab storage holds the cart draft and visit identifier. [Application folders and role architecture](ARCHITECTURE.md)
 
 ### Security boundaries
 
@@ -41,7 +41,7 @@ Django marks private API responses, including errors and QR downloads, as privat
 
 ## Order lifecycle
 
-1. The server resolves the seat code to its table and restaurant. It checks coordinates when listing products and submitting items. The phone supplies these coordinates, so they cannot prove physical presence.
+1. The table QR returns the available seat numbers and identifiers for that table. The customer selects a seat and the server verifies it against the restaurant. It checks coordinates when listing products and submitting items. The phone supplies these coordinates, so they cannot prove physical presence.
 2. The order service maps each product ID to its requested quantity. The database supplies available products and prices in bulk. The service snapshots prices and names on the line items.
 3. The open bill belongs to a seat and visit. A conditional unique constraint prevents a second open bill at that seat. An existing visit can add a new round. A repeated request ID with the same quantities and note returns the current bill without adding another round. A changed payload for that request ID conflicts.
 4. The cashier processes each round independently. The transition map permits submitted → accepted → preparing → ready → served. Cancellation is possible before service. A fully cancelled order frees the seat.

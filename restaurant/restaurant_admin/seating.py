@@ -14,7 +14,9 @@ from rest_framework.renderers import JSONRenderer
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from ..access import IsOwner
+from .. import openapi
+from ..access import CanTransfer, IsOwner
+from .removal import require_closed_table
 from ..api import checked
 from ..models import DiningTable, Order, Seat
 from ..renderers import QRRenderer
@@ -33,22 +35,26 @@ def qr_image(request, code):
     return response
 
 
+@extend_schema(tags=[openapi.ADMIN_API])
 class TableQR(APIView):
     permission_classes = [IsOwner]
     renderer_classes = [JSONRenderer, QRRenderer]
 
-    @extend_schema(responses={(200, "image/png"): OpenApiTypes.BINARY})
+    @extend_schema(summary="Download the shared table QR code", responses={(200, "image/png"): OpenApiTypes.BINARY})
     def get(self, request, pk):
-        table = get_object_or_404(DiningTable, restaurant=request.user.restaurant, pk=pk, table_qr=True)
+        table = get_object_or_404(DiningTable, restaurant=request.user.restaurant, pk=pk)
         return qr_image(request, table.qr_code)
 
-    @extend_schema(request=None, responses={204: None})
+    @extend_schema(summary="Replace the table QR and invalidate its previous links", request=None, responses={204: None})
     @transaction.atomic
     def post(self, request, pk):
         shop = lock_restaurant(request.user.restaurant_id)
         table = get_object_or_404(DiningTable, restaurant=shop, pk=pk)
-        if Order.objects.filter(seat__table=table, status="open").exists():
-            raise Conflict("Close open bills before rotating a table QR.")
+        require_closed_table(table)
+        seats = list(table.seats.all())
+        for seat in seats:
+            seat.code = uuid4()
+        Seat.objects.bulk_update(seats, ["code"])
         table.qr_code = uuid4()
         table.save(update_fields=["qr_code"])
         return Response(status=204)
@@ -58,8 +64,9 @@ class Destination(serializers.Serializer):
     seat_id = serializers.IntegerField(min_value=1, max_value=2**63-1)
 
 
+@extend_schema(tags=[openapi.ADMIN_API, openapi.CASHIER_API])
 class Transfer(APIView):
-    permission_classes = [IsOwner]
+    permission_classes = [CanTransfer]
 
     @extend_schema(request=Destination, responses={204: None})
     @transaction.atomic

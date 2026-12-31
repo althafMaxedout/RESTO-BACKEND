@@ -41,3 +41,12 @@ class IsStaff(BasePermission):
 class IsOwner(IsStaff):
     def has_permission(self, request, view):
         return super().has_permission(request, view) and request.user.role == User.Role.ADMIN
+
+
+def may(user, permission):
+    return has_restaurant_role(user) and (user.role == User.Role.ADMIN or getattr(user, permission))
+
+
+class CanTransfer(IsStaff):
+    def has_permission(self, request, view):
+        return may(request.user, "can_transfer")

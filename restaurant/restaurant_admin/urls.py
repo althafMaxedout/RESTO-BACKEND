@@ -1,13 +1,15 @@
 from django.urls import include, path
 from rest_framework.routers import SimpleRouter
 
-from .views import Cashiers, FeedbackList, Overview, Products, RestaurantSettings, Sales, SeatQR, Tables
+from .views import Areas, Cashiers, FeedbackList, Overview, Products, RestaurantSettings, Sales, Tables
+from .removal import RemoveVariant
 
 from .analytics import Analytics
 from .seating import TableQR, Transfer
 from .catalog import Categories, Groups, Upload, PictureView
 
 router = SimpleRouter()
+router.register("areas", Areas, basename="area")
 router.register("categories", Categories, basename="category")
 router.register("addon-groups", Groups, basename="addon-group")
 router.register("cashiers", Cashiers, basename="cashier")
@@ -21,7 +23,7 @@ urlpatterns = [
     path("images/", Upload.as_view()),
     path("images/<uuid:pk>/", PictureView.as_view()),
     path("restaurant/", RestaurantSettings.as_view()),
-    path("seats/<int:pk>/qr/", SeatQR.as_view()),
+    path("variants/<int:pk>/", RemoveVariant.as_view()),
     path("feedback/", FeedbackList.as_view()),
     path("reports/overview/", Overview.as_view()),
     path("reports/sales/", Sales.as_view()),

@@ -31,7 +31,7 @@ class OperationsTests(APITestCase):
         self.client.force_authenticate(self.owner)
         self.guest = APIClient()
         self.visit = str(uuid4())
-        self.table = self.post("tables/", {"number": 1, "capacity": 2, "table_qr": True}, 201)
+        self.table = self.post("tables/", {"number": 1, "capacity": 2}, 201)
         self.seat, self.second = Seat.objects.filter(table_id=self.table["id"])
         self.category = self.post("categories/", {"name": "Breakfast"}, 201)
         self.group = self.post("addon-groups/", {
@@ -74,26 +74,28 @@ class OperationsTests(APITestCase):
         return order
 
     @override_settings(PRODUCTION=False, MENU_BASE_URL="", ALLOWED_HOSTS=["127.0.0.1", "localhost", "api.example"])
-    def test_local_table_and_seat_qrs_open_the_customer_app(self):
+    def test_one_qr_per_table_opens_seat_selection(self):
         table = self.seat.table
-        for kind, pk, code in (("tables", table.pk, table.qr_code), ("seats", self.seat.pk, self.seat.code)):
-            with self.subTest(kind=kind), patch("qrcode.make", wraps=qrcode.make) as make:
-                response = self.client.get(f"/api/{kind}/{pk}/qr/", HTTP_HOST="127.0.0.1:8000", HTTP_ACCEPT="image/png")
-                self.assertEqual(response.status_code, 200)
-                make.assert_called_once_with(f"http://127.0.0.1:5173/?code={code}")
+        with patch("qrcode.make", wraps=qrcode.make) as make:
+            response = self.client.get(f"/api/tables/{table.pk}/qr/", HTTP_HOST="127.0.0.1:8000", HTTP_ACCEPT="image/png")
+            self.assertEqual(response.status_code, 200)
+            make.assert_called_once_with(f"http://127.0.0.1:5173/?code={table.qr_code}")
+        self.assertEqual(self.client.get(f"/api/seats/{self.seat.pk}/qr/", HTTP_HOST="localhost").status_code, 404)
+        menu = self.guest.get(f"/api/menu/{table.qr_code}/", HTTP_HOST="localhost").json()
+        self.assertEqual([s["code"] for s in menu["seats"]], [str(self.seat.code), str(self.second.code)])
 
     @override_settings(PRODUCTION=False, MENU_BASE_URL="", ALLOWED_HOSTS=["localhost", "api.example"])
     def test_qr_respects_explicit_origin_and_limits_local_default_to_development(self):
-        path = f"/api/seats/{self.seat.pk}/qr/"
+        path = f"/api/tables/{self.seat.table_id}/qr/"
         with patch("qrcode.make", wraps=qrcode.make) as make:
             with self.settings(MENU_BASE_URL="https://menu.example"):
                 self.client.get(path, HTTP_HOST="localhost:8000")
-                make.assert_called_with(f"https://menu.example/?code={self.seat.code}")
+                make.assert_called_with(f"https://menu.example/?code={self.seat.table.qr_code}")
             self.client.get(path, HTTP_HOST="api.example", secure=True)
-            make.assert_called_with(f"https://api.example/api/menu/{self.seat.code}/")
+            make.assert_called_with(f"https://api.example/api/menu/{self.seat.table.qr_code}/")
             with self.settings(PRODUCTION=True):
                 self.client.get(path, HTTP_HOST="localhost:8000")
-                make.assert_called_with(f"http://localhost:8000/api/menu/{self.seat.code}/")
+                make.assert_called_with(f"http://localhost:8000/api/menu/{self.seat.table.qr_code}/")
 
     def test_empty_restaurant_and_currency_are_backed_by_the_tenant(self):
         self.client.force_authenticate(self.other)
@@ -197,6 +199,177 @@ class OperationsTests(APITestCase):
         self.client.force_authenticate(self.cashier)
         self.post("categories/", {"name": "New"}, 403)
         self.assertEqual(self.client.get("/api/reports/analytics/").status_code, 403)
+
+    def delete(self, path, expected=204):
+        response = self.client.delete("/api/" + path)
+        self.assertEqual(response.status_code, expected, response.content)
+
+    def test_area_assignment_rename_and_delete_preserve_tables_and_qrs(self):
+        floor = self.post("areas/", {"kind": "floor", "name": "Upper"}, 201)
+        area = self.post("areas/", {"kind": "area", "name": "Garden"}, 201)
+        self.post("areas/", {"kind": "area", "name": "  GARDEN  "}, 409)
+        path = f'tables/{self.table["id"]}/'
+        original = self.seat.table.qr_code
+        self.patch(path, {"area_id": floor["id"]}, 400)
+        self.patch(path, {"floor_id": area["id"]}, 400)
+        self.patch(f'areas/{area["id"]}/', {"kind": "floor"}, 400)
+        table = self.patch(path, {"floor_id": floor["id"], "area_id": area["id"]})
+        self.assertEqual((table["floor"], table["section"]), ("Upper", "Garden"))
+        self.patch(f'areas/{area["id"]}/', {"name": "Terrace"})
+        self.assertEqual(self.client.get("/api/" + path).json()["section"], "Terrace")
+        self.send()
+        self.delete(f'areas/{area["id"]}/')
+        self.delete(f'areas/{floor["id"]}/')
+        table = self.client.get("/api/" + path).json()
+        self.assertIsNone(table["area_id"])
+        self.assertIsNone(table["floor_id"])
+        self.assertEqual(table["section"], "")
+        self.assertTrue(table["seats"][0]["open_order_id"])
+        self.assertEqual(DiningTable.objects.get().qr_code, original)
+
+    def test_deletion_is_owner_only_and_tenant_scoped(self):
+        area = self.post("areas/", {"kind": "area", "name": "Patio"}, 201)
+        paths = [f'areas/{area["id"]}/', f'tables/{self.table["id"]}/', f'products/{self.product["id"]}/',
+                 f'categories/{self.category["id"]}/', f'variants/{self.selection["variant_id"]}/']
+        for user, status in [(self.cashier, 403), (self.other, 404)]:
+            self.client.force_authenticate(user)
+            for path in paths:
+                self.delete(path, status)
+        self.assertEqual(self.client.get("/api/areas/").json()["count"], 0)
+        self.post("tables/", {"number": 1, "capacity": 2, "area_id": area["id"]}, 400)
+        self.client.force_authenticate(self.cashier)
+        self.post("areas/", {"kind": "area", "name": "Private"}, 403)
+
+    def test_variant_removal_must_be_explicit_and_atomic(self):
+        path = f'products/{self.product["id"]}/'
+        first, second = self.product["variants"]
+        update = {"version": self.product["updated_at"], "variants": [second]}
+        self.patch(path, update, 400)
+        self.patch(path, dict(update, delete_variant_ids=[first["id"]], variants=[]), 400)
+        self.assertEqual(Product.objects.get().variants.count(), 2)
+        result = self.patch(path, dict(update, delete_variant_ids=[first["id"]]))
+        self.assertEqual([v["id"] for v in result["variants"]], [second["id"]])
+        self.delete(f'variants/{first["id"]}/', 404)
+        self.delete(f'variants/{second["id"]}/')
+        self.assertEqual(self.client.get("/api/" + path).json()["variants"], [])
+        self.patch(path, {"variants": [{"name": first["name"], "price": first["price"]}]})
+
+    def test_removal_preserves_closed_bills_and_releases_names_and_numbers(self):
+        table = self.seat.table
+        product = f'products/{self.product["id"]}/'
+        category = f'categories/{self.category["id"]}/'
+        variant = f'variants/{self.selection["variant_id"]}/'
+        table_path = f'tables/{table.pk}/'
+        order = self.served(self.seat)
+        for path in [product, variant, table_path, category]:
+            self.delete(path, 409)
+        self.post("collections/", {"request_id": str(uuid4()), "payments": [{"method": "cash", "amount": "23.20"}],
+                                   "bills": [{"order_id": order["id"], "amount": "23.20", "outstanding": "23.20"}]})
+        self.delete(variant)
+        self.patch(product, {"archived": True})
+        self.delete(category, 409)
+        self.delete(product)
+        self.delete(category)
+        self.delete(table_path)
+        self.assertEqual(self.client.get("/api/products/?state=archived").json()["count"], 0)
+        self.assertEqual(self.client.get("/api/tables/").json()["count"], 0)
+        self.assertEqual(self.client.get("/api/" + table_path + "qr/").status_code, 404)
+        for code in (table.qr_code, self.seat.code):
+            self.assertEqual(self.guest.get(f"/api/menu/{code}/").status_code, 404)
+        history = self.client.get("/api/orders/?status=paid").json()["results"][0]
+        self.assertEqual(history["table"], table.number)
+        self.assertEqual(history["rounds"][0]["items"][0]["variant_name"], "Large")
+        self.assertEqual(self.client.get("/api/reports/analytics/").json()["collected"], "23.20")
+        self.post("tables/", {"number": table.number, "capacity": 4}, 201)
+        self.post("products/", {"name": self.product["name"], "category": self.category["name"], "price": "6"}, 201)
+        self.assertNotEqual(DiningTable.objects.get().qr_code, table.qr_code)
+
+    def test_joined_and_transferred_table_protection(self):
+        second = self.post("tables/", {"number": 2, "capacity": 1}, 201)
+        path = f'tables/{self.table["id"]}/'
+        second_path = f'tables/{second["id"]}/'
+        self.patch(second_path, {"joined_to": self.table["id"]})
+        self.delete(path, 409)
+        self.delete(second_path, 409)
+        self.patch(second_path, {"joined_to": None})
+        order = self.send()
+        self.post(f'orders/{order["id"]}/transfer/', {"seat_id": second["seats"][0]["id"]}, 204)
+        for url in [path, second_path]:
+            self.delete(url, 409)
+            self.post(url + "qr/", {}, 409)
+
+    def test_pos_cash_change_history_and_reconciliation(self):
+        order = self.served(self.seat)
+        self.client.force_authenticate(self.cashier)
+        key = str(uuid4())
+        path = f'collections/{key}/'
+        self.assertEqual(self.client.get("/api/" + path).json()["state"], "unknown")
+        payload = {"request_id": key, "bills": [{"order_id": order["id"], "outstanding": "23.20",
+                   "amount": "23.20", "last_round": order["rounds"][0]["id"]}],
+                   "payments": [{"method": "cash", "amount": "23.20", "cash_received": "23.00"}]}
+        self.post("collections/", payload, 409)
+        payload["payments"][0]["cash_received"] = "30.00"
+        self.post("collections/", payload)
+        self.post("collections/", payload)
+        self.assertEqual(self.post(path, {})["state"], "recorded")
+        self.assertEqual(Allocation.objects.count(), 1)
+        row = self.client.get("/api/payments/?method=cash&seat=1").json()["results"][0]
+        self.assertEqual((row["amount"], row["received"], row["change"]), ("23.20", "30.00", "6.80"))
+        self.assertEqual(self.client.get("/api/register/").json()["totals"]["cash"], "23.20")
+        self.shop.name = "Renamed"
+        self.shop.save()
+        receipt = f'orders/{order["id"]}/receipt/'
+        printed = self.post(receipt, {})
+        self.assertEqual(printed["details"]["name"], "Kitchen")
+        self.assertFalse(printed["reprint"])
+        self.assertTrue(self.post(receipt, {})["reprint"])
+        self.cashier.can_reprint = self.cashier.can_view_totals = False
+        self.cashier.save()
+        self.post(receipt, {}, 403)
+        self.assertIsNone(self.client.get("/api/register/").json()["totals"])
+        self.client.force_authenticate(self.other)
+        self.assertEqual(self.client.get("/api/payments/").json()["count"], 0)
+        self.assertEqual(self.client.get("/api/" + path).json()["state"], "unknown")
+        self.post(receipt, {}, 404)
+
+    def test_pos_late_request_rejection_external_recording_and_access(self):
+        first = self.served(self.seat)
+        second = self.served(self.second)
+        self.client.force_authenticate(self.cashier)
+        payload = {"request_id": str(uuid4()), "bills": [{"order_id": first["id"], "outstanding": "23.20",
+                   "amount": "23.20"}], "payments": [{"method": "upi", "amount": "23.20", "reference": "txn-1234"}]}
+        self.assertEqual(self.post("collections/" + payload["request_id"] + "/", {})["state"], "stopped")
+        self.post("collections/", payload, 409)
+        payload["request_id"] = str(uuid4())
+        self.cashier.can_collect = False
+        self.cashier.save()
+        self.post("collections/", payload, 403)
+        self.cashier.can_collect = True
+        self.cashier.save()
+        self.shop.upi_address = "store@bank"
+        self.shop.currency = "INR"
+        self.shop.save()
+        self.assertEqual(self.client.get(f'/api/orders/{first["id"]}/upi-qr/').json()["amount"], "23.20")
+        self.post("collections/", payload)
+        payload["request_id"] = str(uuid4())
+        payload["bills"][0]["order_id"] = second["id"]
+        self.post("collections/", payload, 409)
+        payload["payments"][0].update(method="card", card_type="debit", terminal="POS1", reference="card-123")
+        self.post("collections/", payload)
+        rows = self.client.get("/api/payments/").json()["results"]
+        self.assertEqual([(r["method"], r["verification"]) for r in rows], [("card", "manual"), ("upi", "manual")])
+        self.assertEqual(rows[0]["terminal"], "POS1")
+        self.assertEqual(rows[1]["reference"], "TXN-1234")
+        self.assertEqual(self.client.get("/api/orders/?method=upi&status=paid").json()["count"], 1)
+
+    def test_pos_requires_fresh_round_even_after_cancel(self):
+        order = self.served(self.seat)
+        extra = self.send()
+        self.patch(f'orders/{order["id"]}/rounds/{extra["rounds"][-1]["id"]}/', {"status": "cancelled", "reason": "Guest changed order"})
+        self.post("collections/", {"request_id": str(uuid4()), "bills": [{"order_id": order["id"],
+                  "outstanding": "23.20", "amount": "23.20", "last_round": order["rounds"][0]["id"]}],
+                  "payments": [{"method": "cash", "amount": "23.20"}]}, 409)
+        self.assertFalse(Allocation.objects.exists())
 
     def test_combined_partial_and_duplicate_payments(self):
         a, b = self.served(self.seat), self.served(self.second)

@@ -57,6 +57,9 @@ class RestaurantSerializer(serializers.ModelSerializer):
     def get_open_now(self, shop) -> bool:
         return accepting(shop)
 
+    upi_address = serializers.RegexField(r"^[A-Za-z0-9._-]{2,64}@[A-Za-z0-9.-]{2,32}$",
+                                         allow_blank=True, required=False)
+
     def validate_holidays(self, days):
         return [d.isoformat() for d in days]
 
@@ -83,7 +86,7 @@ class RestaurantSerializer(serializers.ModelSerializer):
             "time_zone", "currency", "description", "email", "whatsapp", "city", "state", "postal_code", "country",
             "hours", "automatic_hours", "holidays", "auto_accept", "instructions",
             "max_quantity", "cash", "upi", "card", "payment_methods", "partial_payments", "split_payments",
-            "appearance", "default_appearance",
+            "appearance", "default_appearance", "upi_address", "receipt_registration", "receipt_footer",
         ]
 
 

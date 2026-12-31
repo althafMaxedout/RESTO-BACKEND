@@ -44,6 +44,6 @@ def tables_with_occupancy(restaurant_id):
         )
         .order_by("number")
     )
-    return DiningTable.objects.filter(restaurant_id=restaurant_id).prefetch_related(
+    return DiningTable.objects.filter(restaurant_id=restaurant_id).select_related("floor_ref", "area").prefetch_related(
         Prefetch("seats", queryset=seats)
     )

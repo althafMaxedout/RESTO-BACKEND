@@ -165,7 +165,9 @@ The restaurant comes from the authenticated role or QR. Never submit a tenant ID
 | `menu/{code}/order/` | Submit product_id, quantity, optional variant_id and addons with id and quantity. Retry with the same private visit and request_id |
 | `orders/`, `orders/{id}/rounds/{round}/` | Filter by status, payment, stage, search, payable and page. PATCH the round status with optional reason or rejected |
 | `orders/{id}/transfer/` | Owner POST destination seat_id |
-| `tables/`, `tables/{id}/qr/`, `seats/{id}/qr/` | PATCH joined_to or table settings. QR GET PNG and POST rotation |
+| `tables/`, `tables/{id}/qr/` | PATCH grouping or table settings. GET one QR PNG per table and POST to rotate it |
+| `areas/`, `areas/{id}/` | List, create, rename or delete a floor or area |
+| `tables/{id}/`, `products/{id}/`, `categories/{id}/`, `variants/{id}/` | Owner-only DELETE with bill and history protection |
 | `collections/` | Staff POST request_id, bills and payments. Each bill includes order_id, outstanding, amount and optional items. Each tender includes method and amount. Retry only an identical request with the same UUID |
 | `reports/analytics/` | Owner local date period or custom start/end up to 366 days, method, cashier, product and category |
 | `restaurant/`, `me/` | Owner PATCH settings and staff GET profile |

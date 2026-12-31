@@ -55,8 +55,27 @@ class StaffBill(OrderSerializer):
         fields = [*OrderSerializer.Meta.fields, "payments", "events", "waiter", "service_table"]
 
     def get_payments(self, order) -> list[dict]:
-        return [dict(id=p.pk, method=p.method, amount=str(p.amount), at=p.collection.created_at,
-                     cashier=p.collection.actor_id, items=p.items) for p in order.payments.all()]
+        return [allocation_details(p) for p in order.payments.all()]
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        for batch in data["rounds"]:
+            for item in batch["items"]:
+                item["line_total"] = format(Decimal(item["unit_price"]) * item["quantity"], ".2f")
+        return data
+
+
+def allocation_details(p) -> dict:
+    t = p.tender
+    details = p.collection.receipt_details
+    return dict(id=p.pk, collection=p.collection_id, order=p.order_id, method=p.method,
+                amount=str(p.amount), at=p.collection.created_at, cashier=p.collection.actor_id,
+                operator=details.get("cashier") or (p.collection.actor.username if p.collection.actor_id else None),
+                items=p.items, reference=t.reference if t else "", terminal=t.terminal if t else "",
+                card_type=t.card_type if t else "", tender_id=p.tender_id,
+                received=str(t.cash_received) if t and t.cash_received is not None else None,
+                change=str(t.cash_received - t.amount) if t and t.cash_received is not None else None,
+                tender_amount=str(t.amount) if t else None, status="recorded", verification="manual")
 
 
 class EventQuery(serializers.Serializer):

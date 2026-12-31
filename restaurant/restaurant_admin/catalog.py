@@ -12,7 +12,9 @@ from rest_framework.parsers import MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from .. import openapi
 from ..access import IsOwner
+from .removal import OwnerRemoval, remove_category, remove_variants
 from ..api import ManagedResource, PublicView, checked
 from ..models import Addon, AddonGroup, Category, MenuImage, Product, Variant
 from ..scheduling import stock_issue
@@ -109,7 +111,7 @@ class VariantSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Variant
-        exclude = ["product"]
+        exclude = ["product", "deleted"]
 
 
 class OptionSerializer(serializers.ModelSerializer):
@@ -125,7 +127,7 @@ def save_choices(manager, rows, variants=False):
     ids = [row["id"] for row in rows if "id" in row]
     # Keep IDs stable for outstanding orders, cancellations and stock corrections.
     if set(ids) != set(existing) or len(ids) != len(existing):
-        raise serializers.ValidationError("Options changed. Reload and disable unwanted options.")
+        raise serializers.ValidationError("Options changed. Reopen this editor before saving.")
     if variants:
         if sum(bool(row.get("is_default")) for row in rows) > 1:
             raise serializers.ValidationError("Select at most one default variant.")
@@ -173,6 +175,10 @@ class CatalogProduct(ScheduleSerializer):
     version = serializers.DateTimeField(required=False, write_only=True)
     category_id = serializers.IntegerField(source="category_record_id", min_value=1, max_value=2**63-1, required=False)
     variants = VariantSerializer(many=True, max_length=80, required=False)
+    delete_variant_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1, max_value=2**63-1), write_only=True,
+        required=False, max_length=80, help_text="Explicit removals on edit. Send version and all remaining variants.",
+    )
     groups = GroupSerializer(source="addon_groups", many=True, read_only=True)
     group_ids = serializers.ListField(child=serializers.IntegerField(min_value=1, max_value=2**63-1),
                                       write_only=True, required=False, max_length=80)
@@ -183,7 +189,7 @@ class CatalogProduct(ScheduleSerializer):
 
     class Meta:
         model = Product
-        exclude = ["restaurant", "category_record", "addon_groups", "station"]
+        exclude = ["restaurant", "category_record", "addon_groups", "station", "deleted"]
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
@@ -200,6 +206,8 @@ class CatalogProduct(ScheduleSerializer):
     def validate(self, attrs):
         super().validate(attrs)
         version = attrs.pop("version", None)
+        if attrs.get("delete_variant_ids") and (not self.instance or not version or "variants" not in attrs):
+            raise serializers.ValidationError("Variant removal requires a current product version and remaining variants.")
         if self.instance and version and version != self.instance.updated_at:
             raise serializers.ValidationError("Stock or product details changed. Reopen this product before saving.")
         if not self.instance and not (attrs.get("category") or attrs.get("category_record_id")):
@@ -218,6 +226,11 @@ class CatalogProduct(ScheduleSerializer):
         attrs = self.validated_data
         group_ids = attrs.pop("group_ids", None)
         variants = attrs.pop("variants", None)
+        removed = attrs.pop("delete_variant_ids", [])
+        if removed:
+            remove_variants(self.instance, removed)
+            # A detail lookup prefetches variants. Reload survivors inside this transaction.
+            self.instance._prefetched_objects_cache.pop("variants", None)
         resolve_category(shop, attrs)
         product = super().save(**kwargs)
         if group_ids is not None:
@@ -255,7 +268,9 @@ class CatalogResource(ManagedResource):
         return super().update(request, *args, **kwargs)
 
 
-class Categories(CatalogResource):
+@extend_schema(tags=[openapi.ADMIN_API])
+class Categories(OwnerRemoval, CatalogResource):
+    perform_destroy = staticmethod(remove_category)
     serializer_class = CategorySerializer
     queryset = Category.objects.none()
 

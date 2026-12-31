@@ -1,25 +1,19 @@
-from uuid import uuid4
-
 from django.db import transaction
-from django.shortcuts import get_object_or_404
 from django.utils import timezone
-from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema, extend_schema_view
 from rest_framework import generics
-from rest_framework.renderers import JSONRenderer
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .. import openapi, queries, services
 from ..access import IsOwner, IsStaff
 from ..api import ManagedResource, checked
-from ..models import DiningTable, Feedback, Order, Product, Seat, User
-from ..renderers import QRRenderer
+from ..models import DiningArea, DiningTable, Feedback, Product, User
+from .removal import OwnerRemoval, remove_product, remove_table
 from ..serializers import FeedbackSerializer, ProductSerializer, RestaurantSerializer
-from .seating import qr_image
 from .catalog import CatalogProduct, CatalogResource, ProductFilters, catalog_page, menu_queryset
 from .queries import daily_sales, overview
-from .serializers import CashierSerializer, OverviewReport, ReportQuery, TableSerializer
+from .serializers import AreaSerializer, CashierSerializer, OverviewReport, ReportQuery, TableSerializer
 
 
 @extend_schema(tags=[openapi.ADMIN_API])
@@ -68,7 +62,8 @@ class Cashiers(ManagedResource):
     create=extend_schema(summary="Add a menu product"),
     partial_update=extend_schema(summary="Edit or hide a menu product"),
 )
-class Products(CatalogResource):
+class Products(OwnerRemoval, CatalogResource):
+    perform_destroy = staticmethod(remove_product)
     queryset = Product.objects.none()
     permission_classes = [IsStaff]
 
@@ -91,9 +86,10 @@ class Products(CatalogResource):
         tags=[openapi.ADMIN_API, openapi.CASHIER_API], summary="View a table and its seats",
     ),
     create=extend_schema(tags=[openapi.ADMIN_API], summary="Create a table and numbered seats"),
-    partial_update=extend_schema(tags=[openapi.ADMIN_API], summary="Activate or deactivate a table"),
+    partial_update=extend_schema(tags=[openapi.ADMIN_API], summary="Update table service, floor, area or grouping"),
 )
-class Tables(ManagedResource):
+class Tables(OwnerRemoval, CatalogResource):
+    perform_destroy = staticmethod(remove_table)
     queryset = DiningTable.objects.none()
     serializer_class = TableSerializer
 
@@ -105,31 +101,12 @@ class Tables(ManagedResource):
 
 
 @extend_schema(tags=[openapi.ADMIN_API])
-class SeatQR(APIView):
-    permission_classes = [IsOwner]
-    renderer_classes = [JSONRenderer, QRRenderer]
+class Areas(OwnerRemoval, CatalogResource):
+    serializer_class = AreaSerializer
+    queryset = DiningArea.objects.none()
 
-    @extend_schema(
-        summary="Download a seat QR code",
-        responses={(200, "image/png"): OpenApiTypes.BINARY},
-    )
-
-    def get(self, request, pk):
-        seat = get_object_or_404(Seat, pk=pk, table__restaurant_id=request.user.restaurant_id)
-        return qr_image(request, seat.code)
-
-    @extend_schema(
-        summary="Invalidate and replace a seat QR code", request=None, responses={204: None},
-    )
-    @transaction.atomic
-    def post(self, request, pk):
-        services.lock_restaurant(request.user.restaurant_id)
-        seat = get_object_or_404(Seat, pk=pk, table__restaurant_id=request.user.restaurant_id)
-        if seat.orders.filter(status="open").exists() or Order.objects.filter(origin=seat, status="open").exists():
-            raise services.Conflict("Close this bill before rotating the QR code.")
-        seat.code = uuid4()
-        seat.save(update_fields=["code"])
-        return Response(status=204)
+    def get_queryset(self):
+        return DiningArea.objects.filter(restaurant_id=self.request.user.restaurant_id)
 
 
 @extend_schema(tags=[openapi.ADMIN_API], summary="List customer feedback")

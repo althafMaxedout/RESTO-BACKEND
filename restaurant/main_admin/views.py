@@ -4,6 +4,7 @@ from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import extend_schema
 from rest_framework import generics
 from rest_framework.exceptions import AuthenticationFailed, ValidationError
+from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -14,9 +15,11 @@ from ..api import PublicView, checked
 from ..models import Restaurant, User
 from ..services import Conflict
 from .forms import RestaurantProvisionForm
-from .queries import restaurants_with_owners
+from .queries import directory, overview
 from .serializers import (
+    DirectoryFilters,
     OwnerAccount,
+    PlatformOverview,
     PlatformCredentials,
     PlatformRestaurant,
     PlatformRestaurantDetails,
@@ -76,12 +79,31 @@ class Profile(APIView):
 
 
 @extend_schema(tags=[openapi.MAIN_ADMIN_API])
+class Overview(APIView):
+    permission_classes = [IsPlatformAdmin]
+
+    @extend_schema(responses=PlatformOverview)
+    def get(self, request):
+        return Response(PlatformOverview(overview()).data, headers={"Cache-Control": "no-store"})
+
+
+class DirectoryPagination(PageNumberPagination):
+    page_size_query_param = "page_size"
+    max_page_size = 100
+
+
+@extend_schema(tags=[openapi.MAIN_ADMIN_API])
 class Restaurants(generics.ListCreateAPIView):
+    pagination_class = DirectoryPagination
     permission_classes = [IsPlatformAdmin]
     serializer_class = PlatformRestaurant
 
     def get_queryset(self):
-        return restaurants_with_owners()
+        return directory(**checked(DirectoryFilters, self.request.query_params))
+
+    @extend_schema(parameters=[DirectoryFilters])
+    def get(self, request, *args, **kwargs):
+        return super().get(request, *args, **kwargs)
 
     @extend_schema(request=ProvisionRequest, responses={201: PlatformRestaurant})
     def post(self, request, *args, **kwargs):
@@ -89,7 +111,7 @@ class Restaurants(generics.ListCreateAPIView):
         owner = provision_restaurant(form, request.user) if form.is_valid() else None
         if owner is None:
             raise ValidationError({name: list(errors) for name, errors in form.errors.items()})
-        restaurant = restaurants_with_owners().get(pk=owner.restaurant_id)
+        restaurant = directory().get(pk=owner.restaurant_id)
         return Response(PlatformRestaurant(restaurant).data, status=201)
 
 
@@ -104,7 +126,7 @@ class RestaurantDetail(APIView):
             serializer = PlatformRestaurantDetails(restaurant, data=request.data, partial=True)
             serializer.is_valid(raise_exception=True)
             serializer.save()
-        return Response(PlatformRestaurant(restaurants_with_owners().get(pk=pk)).data)
+        return Response(PlatformRestaurant(directory().get(pk=pk)).data)
 
 
 @extend_schema(tags=[openapi.MAIN_ADMIN_API])

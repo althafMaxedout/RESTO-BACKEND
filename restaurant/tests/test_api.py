@@ -111,7 +111,7 @@ class RestaurantTests(APITestCase):
         self.assertEqual(self.client.get(f"/api/orders/{order['id']}/").status_code, 404)
         self.transition(order, "accepted", expected=404)
         self.assertEqual(self.client.patch(f"/api/products/{self.food.pk}/", {"price": "1"}).status_code, 404)
-        self.assertEqual(self.client.get(f"/api/seats/{self.seat.pk}/qr/").status_code, 404)
+        self.assertEqual(self.client.get(f"/api/tables/{self.table.pk}/qr/").status_code, 404)
         self.assertEqual(self.client.post(f"/api/orders/{order['id']}/payment/",
                                          {"method": "upi", "amount": "25"}).status_code, 404)
         self.assertEqual(self.client.patch(f"/api/cashiers/{self.cashier.pk}/",
@@ -228,7 +228,7 @@ class RestaurantTests(APITestCase):
     def test_admin_manages_seats_and_rotates_code(self):
         data = {"number": 9, "capacity": 6}
         self.assertEqual(self.client.post("/api/tables/", data).status_code, 403)
-        qr = f"/api/seats/{self.seat.pk}/qr/"
+        qr = f"/api/tables/{self.table.pk}/qr/"
         self.assertEqual(self.client.get(qr).status_code, 403)
         self.client.force_authenticate(self.owner)
         result = self.client.post("/api/tables/", data)

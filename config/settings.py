@@ -105,14 +105,14 @@ SPECTACULAR_SETTINGS = {
         {"name": "Staff login", "description": "Sign in, check your role, and sign out."},
         {
             "name": "Admin API",
-            "description": "Manage cashier accounts, menu products, tables, seat QR codes, and sales.",
+            "description": "Manage cashier accounts, menu products, tables, table QR codes, and sales.",
         },
         {
             "name": "Cashier API",
             "description": "Manage products, view seat occupancy, process orders, and record payments. "
             "Restaurant admins can also use these operations.",
         },
-        {"name": "Customer API", "description": "Use a seat QR code to view the menu and manage a visit."},
+        {"name": "Customer API", "description": "Scan a table QR code and choose a seat to view the menu and manage a visit."},
     ],
     "SERVE_INCLUDE_SCHEMA": False,
     "SERVE_AUTHENTICATION": [],

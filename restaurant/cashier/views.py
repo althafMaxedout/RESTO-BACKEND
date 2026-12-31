@@ -7,6 +7,7 @@ from rest_framework.views import APIView
 from .. import openapi, queries
 from ..api import checked
 from ..models import Order, Round
+from .history import BillFilters, filter_bills
 from ..serializers import OrderSerializer
 from . import services
 from .queries import events_after
@@ -16,7 +17,7 @@ from .serializers import StaffBill, EventQuery, EventSerializer, Payment as Paym
 @extend_schema(tags=[openapi.CASHIER_API])
 @extend_schema_view(
     list=extend_schema(
-        summary="List bills", parameters=[OpenApiParameter("status", str, enum=Order.Status.values),
+        summary="List bills", parameters=[BillFilters, OpenApiParameter("status", str, enum=Order.Status.values),
             OpenApiParameter("search", str), OpenApiParameter("stage", str, enum=[*Round.Status.values, "rejected"]), OpenApiParameter("payable", bool),
             OpenApiParameter("payment", str, enum=["paid", "partial", "unpaid"])],
     ),
@@ -28,7 +29,7 @@ class Orders(viewsets.ReadOnlyModelViewSet):
     lookup_value_regex = r"[0-9]{1,18}"
 
     def get_queryset(self):
-        orders = queries.staff_orders(self.request.user.restaurant_id)
+        orders = filter_bills(queries.staff_orders(self.request.user.restaurant_id), self.request)
         status = self.request.query_params.get("status")
         if status is not None:
             if status not in Order.Status.values:
@@ -55,13 +56,13 @@ class Orders(viewsets.ReadOnlyModelViewSet):
             from django.db.models import Q
             value = params["search"].strip().lstrip("#")
             if value.isascii() and value.isdigit() and len(value) <= 18:
-                orders = orders.filter(Q(pk=value) | Q(seat__table__number=value))
+                orders = orders.filter(Q(pk=value) | Q(seat__table__number=value) | Q(seat__number=value))
             else:
                 orders = orders.filter(rounds__items__name__icontains=value[:120])
         if params.get("payable") in ("true", "1"):
             orders = orders.filter(status="open").exclude(
                 rounds__status__in=["submitted", "accepted", "preparing", "ready"])
-        return orders.distinct().prefetch_related("payments__collection", "events")
+        return orders.distinct().prefetch_related("payments__collection__actor", "payments__tender", "events")
 
 
 @extend_schema(tags=[openapi.CASHIER_API])

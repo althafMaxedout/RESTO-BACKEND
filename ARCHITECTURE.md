@@ -9,7 +9,7 @@ The frontend workspace is `C:\Users\muham\OneDrive\Desktop\Restaurat_Frontend`. 
 | Main admin | `main-admin/` | 5176 | `restaurant/main_admin/` | Provision restaurants, manage owner access and ordering settings |
 | Restaurant admin | `restaurant-admin/` | 5174 | `restaurant/restaurant_admin/` | Manage the restaurant's products, cashiers, tables, QR codes, settings, and sales |
 | Cashier | `cashier/` | 5175 | `restaurant/cashier/` | Review open and paid bills, accept and serve rounds, record payments |
-| Customer | `customer/` | 5173 | `restaurant/customer/` | Scan a table seat, browse the venue's available products and order at that seat |
+| Customer | `customer/` | 5173 | `restaurant/customer/` | Scan a table QR, choose a seat, browse the venue's available products and order at that seat |
 
 Django runs from `C:\Users\muham\OneDrive\Desktop\Restaurat_project` on port 8000. `restaurant/identity/` issues restaurant staff sessions. Role endpoints and business operations live in their respective folders. The roles share domain models, migrations, reusable serializers, and the database lock and event stream used by order transactions. The frontend's `shared/` folder provides role-neutral Vite configuration and staff interface utilities.
 
@@ -30,10 +30,10 @@ flowchart TD
 
 1. The main admin signs in with a Django superuser account. The platform API checks the superuser role before reading or changing cross-restaurant data.
 2. The main admin creates the restaurant and its single owner in one transaction. The owner signs in with the email and password provided. The restaurant admin can create cashier accounts for their own restaurant.
-3. The customer opens the QR for one seat. The customer API verifies the seat and applies the restaurant's location setting before returning products or accepting an order. Restaurant admins can change **Require customer location** in **Settings → Edit settings**. A visit ID identifies the customer bill, and a request ID makes a retried order round safe.
+3. The customer scans the shared table QR and picks their seat. The customer API verifies the seat and applies the restaurant's location setting before returning products or accepting an order. Restaurant admins can change **Require customer location** in **Settings → Edit settings**. A visit ID identifies the customer bill, and a request ID makes a retried order round safe.
 4. The cashier queue refreshes every five seconds. The cashier processes each round through service, then records the exact payment on the bill. Every request is scoped to the cashier's restaurant.
 
-The customer app requires a Django-generated table or seat code. Its home page opens the QR scanner. For local development, Django defaults to the customer app at `http://127.0.0.1:5173` on loopback requests. For phones, set `MENU_BASE_URL` to the phone-accessible HTTPS customer origin before downloading the QR images. Download the images again after an address change. **Replace QR** invalidates an existing code and is unnecessary for address changes. Each production frontend host forwards `/api/` to the Django server.
+The customer app requires a Django-generated table code. Its home page opens the QR scanner. For local development, Django defaults to the customer app at `http://127.0.0.1:5173` on loopback requests. For phones, set `MENU_BASE_URL` to the phone-accessible HTTPS customer origin before downloading the QR images. Download the images again after an address change. **Replace QR** invalidates an existing code and is unnecessary for address changes. Each production frontend host forwards `/api/` to the Django server.
 
 ## Customer menu appearance
 
@@ -45,7 +45,7 @@ The admin reads the restaurant from `GET /api/me/`. It uploads a new logo with `
 
 After a seat is verified, a restaurant without location checks loads its menu automatically through read-only `GET /api/menu/{code}/products/`. Restaurants requiring location use the existing consent button and coordinate submission. Both paths check opening hours and product visibility. Only an explicit order submission writes a bill.
 
-Existing table and seat codes load the current appearance from `GET /api/menu/{code}/`. A customer can reopen the menu or select **Refresh menu** after changes. The scanner stays generic until Django identifies the restaurant. The installed app icon remains shared.
+The table QR and selected seat both load the current appearance from `GET /api/menu/{code}/`. A customer can reopen the menu or select **Refresh menu** after changes. The scanner stays generic until Django identifies the restaurant. The installed app icon remains shared.
 
 ## Local startup
 
@@ -61,3 +61,11 @@ $env:DJANGO_DEBUG = '1'
 Run `npm.cmd ci` once from `Restaurat_Frontend`. In separate terminals in that directory, run `npm.cmd run dev:main-admin`, `npm.cmd run dev:restaurant-admin`, `npm.cmd run dev:cashier`, and `npm.cmd run dev:customer`. Run `npm.cmd run build` to generate a separate `dist/` in each app.
 
 The main admin uses the existing Django superuser. On a fresh database, create it with `manage.py createsuperuser`.
+
+## Table layout and deletion
+
+Every table has one unique QR. Use **Tables & QR codes → View QR** for one table or **Print QR codes / Save PDF** for all filtered tables. The QR identifies the table. A selected seat identifies the guest's ordering location. Existing seat links still resolve for ongoing visits. Replacing the table QR invalidates the previous table and seat links together. Open bills, including transferred ones, prevent replacement.
+
+Restaurant admins manage floors and areas through `/api/areas/` with `kind` set to `floor` or `area`. Each table can have one independent `floor_id` and one `area_id`. Removing a location clears its assignment without changing the QR. Migration 0015 imports each restaurant's former floor and section labels.
+
+Use DELETE on the detail routes for areas, categories, tables, products or variants. Only the restaurant owner has access. Move all products, including archived products, before deleting a category. Separate joined tables and close affected bills first. Removed tables, products and variants stay in the database for historical receipts and disappear from current and archived lists. The product editor saves explicit variant removals with the product version and remaining variants in a single transaction.

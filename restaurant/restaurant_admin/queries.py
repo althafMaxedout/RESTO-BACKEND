@@ -15,15 +15,15 @@ def payment_days(restaurant_id, start, end):
     ledger = Allocation.objects.filter(
         collection__restaurant_id=restaurant_id, order__seat__table__restaurant_id=restaurant_id,
         collection__created_at__gte=start, collection__created_at__lt=end,
-    ).order_by().values(day=TruncDate("collection__created_at"), tender=F("method")).annotate(
+    ).order_by().values(day=TruncDate("collection__created_at"), tender_method=F("method")).annotate(
         amount=Sum("amount"), closed=Value(0, output_field=IntegerField()))
     orders = Order.objects.filter(seat__table__restaurant_id=restaurant_id, status="paid",
                                   closed_at__gte=start, closed_at__lt=end).order_by()
     legacy = orders.filter(payments__isnull=True).values(
-        day=TruncDate("closed_at"), tender=F("payment_method")).annotate(
+        day=TruncDate("closed_at"), tender_method=F("payment_method")).annotate(
             amount=Sum("paid_amount"), closed=Value(0, output_field=IntegerField()))
     closures = orders.values(day=TruncDate("closed_at")).annotate(
-        tender=Value("", output_field=CharField()),
+        tender_method=Value("", output_field=CharField()),
         amount=Value(Decimal("0.00"), output_field=DecimalField(max_digits=16, decimal_places=2)),
         closed=Count("pk"))
     return ledger.union(legacy, closures, all=True)
@@ -34,8 +34,8 @@ def daily_sales(restaurant_id, day):
     rows = list(payment_days(restaurant_id, start, start + timedelta(days=1)))
     methods = {}
     for row in rows:
-        if row["tender"]:
-            methods[row["tender"]] = methods.get(row["tender"], Decimal(0)) + row["amount"]
+        if row["tender_method"]:
+            methods[row["tender_method"]] = methods.get(row["tender_method"], Decimal(0)) + row["amount"]
     return {
         "date": day, "total": format(sum(methods.values()), ".2f"),
         "paid_orders": sum(row["closed"] for row in rows),

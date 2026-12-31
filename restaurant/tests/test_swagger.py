@@ -70,7 +70,13 @@ class SwaggerTests(APITestCase):
             ("/api/tables/", "get"): [admin, cashier],
             ("/api/tables/", "post"): [admin],
             ("/api/tables/{id}/", "patch"): [admin],
-            ("/api/seats/{id}/qr/", "get"): [admin],
+            ("/api/tables/{id}/qr/", "get"): [admin],
+            ("/api/areas/", "post"): [admin],
+            ("/api/areas/{id}/", "delete"): [admin],
+            ("/api/tables/{id}/", "delete"): [admin],
+            ("/api/products/{id}/", "delete"): [admin],
+            ("/api/categories/{id}/", "delete"): [admin],
+            ("/api/variants/{id}/", "delete"): [admin],
             ("/api/reports/sales/", "get"): [admin],
             ("/api/orders/", "get"): [cashier],
             ("/api/orders/{id}/rounds/{batch_id}/", "patch"): [cashier],
@@ -91,14 +97,14 @@ class SwaggerTests(APITestCase):
         secret = str(uuid4())
         owner = User.objects.create_user("owner", password=secret, restaurant=shop, role=User.Role.ADMIN)
         table = DiningTable.objects.create(restaurant=shop, number=1, capacity=1)
-        seat = Seat.objects.create(table=table, number=1)
+        Seat.objects.create(table=table, number=1)
         login = self.client.post(
             "/api/auth/login/", {"username": owner.username, "password": secret}, format="json",
         )
         self.assertEqual(login.status_code, 200)
         self.client.credentials(HTTP_AUTHORIZATION="Token " + login.json()["token"])
         self.assertEqual(self.client.get("/api/me/").json()["user"]["role"], "admin")
-        response = self.client.get(f"/api/seats/{seat.pk}/qr/", HTTP_ACCEPT="image/png")
+        response = self.client.get(f"/api/tables/{table.pk}/qr/", HTTP_ACCEPT="image/png")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response["Content-Type"], "image/png")
         self.assertTrue(response.content.startswith(b"\x89PNG"))

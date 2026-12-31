@@ -6,7 +6,10 @@ from .billing import post_payment
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 
+from rest_framework.exceptions import PermissionDenied
+
 from .. import queries
+from ..access import may
 from ..models import Order, Round, Product, Variant
 from ..services import Conflict, lock_restaurant, record_event
 
@@ -34,6 +37,8 @@ def change_round(user, order_id, batch_id, status, reason='', rejected=False):
     if rejected and (batch.status != "submitted" or status != "cancelled" or not reason):
         raise Conflict("Only pending rounds can be rejected with a reason.")
     if status == "cancelled":
+        if not may(user, "can_cancel"):
+            raise PermissionDenied("Cancellation requires manager permission.")
         batch.reason = reason
         batch.rejected = rejected
         batch.cancelled_by = user

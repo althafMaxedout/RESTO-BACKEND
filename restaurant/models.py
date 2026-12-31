@@ -68,6 +68,9 @@ class Restaurant(models.Model):
     cash = models.BooleanField(default=True)
     upi = models.BooleanField(default=True)
     card = models.BooleanField(default=True)
+    upi_address = models.CharField(max_length=100, blank=True)
+    receipt_registration = models.CharField(max_length=100, blank=True)
+    receipt_footer = models.CharField(max_length=200, blank=True)
     partial_payments = models.BooleanField(default=True)
     split_payments = models.BooleanField(default=True)
     name = models.CharField(max_length=120)
@@ -90,6 +93,11 @@ class User(AbstractUser):
 
     restaurant = models.ForeignKey(Restaurant, on_delete=models.PROTECT, null=True, blank=True)
     role = models.CharField(max_length=12, choices=Role, blank=True)
+    can_collect = models.BooleanField(default=True)
+    can_cancel = models.BooleanField(default=True)
+    can_transfer = models.BooleanField(default=False)
+    can_reprint = models.BooleanField(default=True)
+    can_view_totals = models.BooleanField(default=True)
 
     class Meta(AbstractUser.Meta):
         constraints = [
@@ -164,7 +172,22 @@ class Addon(models.Model):
         constraints = [models.UniqueConstraint(Lower("name"), "group", name="addon_in_group")]
 
 
-class Product(Scheduled):
+class CurrentManager(models.Manager):
+    def get_queryset(self):
+        return super().get_queryset().filter(deleted=False)
+
+
+class Retirable(models.Model):
+    """Keep references from closed bills without reserving a name or table number."""
+    deleted = models.BooleanField(default=False, editable=False)
+    objects = CurrentManager()
+    all_objects = models.Manager()
+
+    class Meta:
+        abstract = True
+
+
+class Product(Retirable, Scheduled):
     category_record = models.ForeignKey(Category, null=True, related_name="products", on_delete=models.PROTECT)
     addon_groups = models.ManyToManyField(AddonGroup, blank=True)
     code = models.CharField(max_length=60, blank=True)
@@ -193,7 +216,7 @@ class Product(Scheduled):
     class Meta:
         ordering = ["category", "name", "id"]
         constraints = [
-            models.UniqueConstraint(fields=["restaurant", "name"], name="unique_menu_name"),
+            models.UniqueConstraint(fields=["restaurant", "name"], condition=Q(deleted=False), name="unique_menu_name"),
             models.CheckConstraint(condition=Q(price__gt=0), name="positive_menu_price"),
         ]
 
@@ -201,7 +224,7 @@ class Product(Scheduled):
         return self.name
 
 
-class Variant(models.Model):
+class Variant(Retirable):
     product = models.ForeignKey(Product, on_delete=models.PROTECT, related_name="variants")
     name = models.CharField(max_length=80)
     price = models.DecimalField(max_digits=9, decimal_places=2, validators=[MinValueValidator(Decimal("0.01"))])
@@ -214,22 +237,40 @@ class Variant(models.Model):
     class Meta:
         ordering = ["display_order", "id"]
         constraints = [
-            models.UniqueConstraint(Lower("name"), "product", name="variant_in_product"),
+            models.UniqueConstraint(Lower("name"), "product", condition=Q(deleted=False), name="variant_in_product"),
             models.UniqueConstraint(fields=["product"], condition=Q(is_default=True), name="one_default_variant"),
         ]
 
 
-class DiningTable(models.Model):
+class DiningArea(models.Model):
+    class Kind(models.TextChoices):
+        FLOOR = "floor", "Floor"
+        AREA = "area", "Area"
+
+    restaurant = models.ForeignKey(Restaurant, on_delete=models.CASCADE)
+    kind = models.CharField(max_length=5, choices=Kind)
+    name = models.CharField(max_length=80)
+
+    class Meta:
+        ordering = ["kind", "name", "id"]
+        constraints = [
+            models.UniqueConstraint(Lower("name"), "restaurant", "kind", name="unique_dining_area"),
+        ]
+
+    def __str__(self):
+        return self.name
+
+
+class DiningTable(Retirable):
     joined_to = models.ForeignKey("self", null=True, blank=True, on_delete=models.PROTECT,
                                   related_name="joined_tables")
     name = models.CharField(max_length=80, blank=True)
-    floor = models.CharField(max_length=80, blank=True)
-    section = models.CharField(max_length=80, blank=True)
+    floor_ref = models.ForeignKey(DiningArea, on_delete=models.SET_NULL, null=True, blank=True, related_name="floor_tables")
+    area = models.ForeignKey(DiningArea, on_delete=models.SET_NULL, null=True, blank=True, related_name="area_tables")
     waiter = models.CharField(max_length=120, blank=True)
     state = models.CharField(max_length=20, default="available",
                              choices=[(v, v) for v in ("available", "cleaning", "reserved", "out_of_service")])
-    table_qr = models.BooleanField(default=False)
-    qr_code = models.UUIDField(null=True, unique=True, editable=False)
+    qr_code = models.UUIDField(default=uuid4, unique=True, editable=False)
     restaurant = models.ForeignKey(Restaurant, on_delete=models.PROTECT)
     number = models.PositiveIntegerField(validators=bounds(1, 999))
     capacity = models.PositiveSmallIntegerField(validators=bounds(1, 100))
@@ -238,7 +279,7 @@ class DiningTable(models.Model):
     class Meta:
         ordering = ["number"]
         constraints = [
-            models.UniqueConstraint(fields=["restaurant", "number"], name="unique_dining_table"),
+            models.UniqueConstraint(fields=["restaurant", "number"], condition=Q(deleted=False), name="unique_dining_table"),
         ]
 
     def __str__(self):
@@ -378,6 +419,7 @@ class Collection(models.Model):
     restaurant = models.ForeignKey(Restaurant, on_delete=models.PROTECT)
     request_id = models.UUIDField()
     signature = models.CharField(max_length=64)
+    receipt_details = models.JSONField(default=dict, blank=True)
     actor = models.ForeignKey(User, on_delete=models.PROTECT, null=True)
     created_at = models.DateTimeField(default=timezone.now, db_index=True)
 
@@ -385,7 +427,44 @@ class Collection(models.Model):
         constraints = [models.UniqueConstraint(fields=["restaurant", "request_id"], name="collection_once")]
 
 
+class StoppedCollection(models.Model):
+    """Fence a missing request against late arrival after manual reconciliation."""
+    restaurant = models.ForeignKey(Restaurant, on_delete=models.PROTECT)
+    request_id = models.UUIDField()
+    actor = models.ForeignKey(User, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["restaurant", "request_id"], name="stop_collection_once"),
+        ]
+
+
+class Tender(models.Model):
+    """One received payment can be allocated across several guest bills."""
+    collection = models.ForeignKey(Collection, on_delete=models.PROTECT, related_name="tenders")
+    restaurant = models.ForeignKey(Restaurant, on_delete=models.PROTECT)
+    method = models.CharField(max_length=8, choices=Order.Method.choices)
+    amount = models.DecimalField(max_digits=16, decimal_places=2)
+    cash_received = models.DecimalField(max_digits=16, decimal_places=2, null=True)
+    reference = models.CharField(max_length=64, blank=True)
+    terminal = models.CharField(max_length=32, blank=True)
+    card_type = models.CharField(max_length=6, blank=True, choices=[("debit", "Debit"), ("credit", "Credit")])
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["restaurant", "method", "reference"], condition=~Q(reference=""),
+                                    name="distinct_external_payment"),
+            models.CheckConstraint(condition=Q(amount__gt=0), name="positive_tender"),
+            models.CheckConstraint(condition=(Q(method="cash", cash_received__isnull=False,
+                                                 cash_received__gte=models.F("amount")) |
+                                              (~Q(method="cash") & Q(cash_received__isnull=True))),
+                                   name="cash_covers_tender"),
+        ]
+
+
 class Allocation(models.Model):
+    tender = models.ForeignKey(Tender, on_delete=models.PROTECT, null=True, related_name="allocations")
     collection = models.ForeignKey(Collection, on_delete=models.PROTECT, related_name="allocations")
     order = models.ForeignKey(Order, on_delete=models.PROTECT, related_name="payments")
     method = models.CharField(max_length=8, choices=Order.Method.choices)

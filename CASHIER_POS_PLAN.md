@@ -1,5 +1,21 @@
 # Cashier POS · Phase 1
 
+## Live orders and cashier access update
+
+The register starts on Live orders with billing and payment collection in the same workspace. History groups closed bills and transaction allocations. These remain distinct queries because a bill can have multiple payment methods and a payment can cover multiple bills.
+
+Migration `0017_cashier_workspace_permissions` adds three account flags. Restaurant admins set these under Cashiers. Existing cashier accounts keep the table view. Menu writes and staff-entered rounds require explicit permission. The register returns the effective flags and checks them on each refresh.
+
+| Cashier account flag | Register flag | Effect |
+| --- | --- | --- |
+| `can_view_tables` | `view_tables` | List and inspect table occupancy. Transfers require both this flag and `can_transfer`. |
+| `can_add_products` | `add_products` | Add or edit products through the cashier product serializer. Deletion stays owner-only. |
+| `can_add_items` | `add_items` | Read the available menu for an open bill and append a confirmed round. |
+
+`GET /api/orders/{id}/items/` returns in-stock menu choices for the bill's restaurant, including variants and add-ons. `POST` to the same path requires a request UUID, the latest round ID and item selections with expected unit prices. The restaurant lock serializes stock and bill changes. Django verifies the existing bill, operating hours, prices, quantities and configuration, records the cashier on the event, and creates an accepted round. Retrying the same submission does not consume stock twice. Guest QR and location checks are unchanged.
+
+The original implementation notes below describe the earlier workflow.
+
 ## Audit before implementation
 
 The cashier is a React and Vite workspace on port 5175. StaffGate uses a rotating Django token in session storage and accepts a cashier username or email. Staff requests use the same-origin API proxy. Django restricts staff to their own restaurant. Only the owner currently transfers seats and manages cashier accounts.

@@ -117,7 +117,7 @@ class Register(APIView):
         start = datetime.combine(day, time.min, zone)
         permissions = {
             key: may(user, "can_" + key)
-            for key in ("collect", "cancel", "transfer", "reprint", "view_totals", "view_tables", "add_products")
+            for key in ("collect", "cancel", "transfer", "reprint", "view_totals", "view_tables", "add_products", "add_items")
         }
         permissions["transfer"] = permissions["transfer"] and permissions["view_tables"]
         totals = None

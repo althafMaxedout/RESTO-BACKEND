@@ -120,7 +120,8 @@ class ProductSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Product
-        fields = ["id", "name", "description", "category", "image_url", "price", "is_veg", "available"]
+        fields = ["id", "name", "description", "category", "image_url", "price", "is_veg", "food_type", "available"]
+        read_only_fields = ["food_type"]
 
 
 class FeedbackSerializer(serializers.ModelSerializer):

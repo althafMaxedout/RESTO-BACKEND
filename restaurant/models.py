@@ -95,6 +95,7 @@ class User(AbstractUser):
     role = models.CharField(max_length=12, choices=Role, blank=True)
     can_view_tables = models.BooleanField(default=True)
     can_add_products = models.BooleanField(default=False)
+    can_add_items = models.BooleanField(default=False)
     can_collect = models.BooleanField(default=True)
     can_cancel = models.BooleanField(default=True)
     can_transfer = models.BooleanField(default=False)

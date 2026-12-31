@@ -1,0 +1,45 @@
+{% extends "admin/base_site.html" %}
+{% load static %}
+
+{% block extrastyle %}{{ block.super }}<link rel="stylesheet" href="{% static 'admin/css/forms.css' %}">{% endblock %}
+{% block bodyclass %}{{ block.super }} app-restaurant model-restaurant change-form{% endblock %}
+
+{% block breadcrumbs %}
+<div class="breadcrumbs">
+  <a href="{% url 'admin:index' %}">Home</a>
+  &rsaquo; <a href="{% url 'admin:restaurant_restaurant_changelist' %}">Restaurants</a>
+  &rsaquo; Add restaurant and admin
+</div>
+{% endblock %}
+
+{% block content %}
+<div id="content-main">
+  <form method="post" id="restaurant-provision-form">
+    {% csrf_token %}
+    {{ form.non_field_errors }}
+    {% for heading, fields in field_groups %}
+      <fieldset class="module aligned">
+        <h2>{{ heading }}</h2>
+        {% for field in fields %}
+          <div class="form-row{% if field.errors %} errors{% endif %}">
+            {{ field.errors }}
+            <div class="flex-container">
+              {% if field.field.widget.input_type == 'checkbox' %}
+                {{ field }}{{ field.label_tag }}
+              {% else %}
+                {{ field.label_tag }}{{ field }}
+              {% endif %}
+            </div>
+            {% if field.help_text %}
+              <div class="help" id="{{ field.auto_id }}_helptext">{{ field.help_text|safe }}</div>
+            {% endif %}
+          </div>
+        {% endfor %}
+      </fieldset>
+    {% endfor %}
+    <div class="submit-row">
+      <input type="submit" value="Create restaurant and admin" class="default">
+    </div>
+  </form>
+</div>
+{% endblock %}

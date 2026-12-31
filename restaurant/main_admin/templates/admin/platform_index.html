@@ -1,0 +1,16 @@
+{% extends "admin/index.html" %}
+
+{% block content %}
+<div id="content-main">
+  <div class="module">
+    <table>
+      <caption>Restaurant onboarding</caption>
+      <tbody>
+        <tr><th scope="row"><a href="{% url 'admin:restaurant_restaurant_add' %}" class="addlink">Add restaurant and admin</a></th></tr>
+        <tr><th scope="row"><a href="{% url 'admin:restaurant_user_changelist' %}?role__exact=admin">Manage restaurant admin accounts</a></th></tr>
+      </tbody>
+    </table>
+  </div>
+  {% include "admin/app_list.html" with app_list=app_list show_changelinks=True %}
+</div>
+{% endblock %}

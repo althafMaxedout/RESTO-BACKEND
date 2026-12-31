@@ -2,7 +2,7 @@ from decimal import Decimal
 
 from rest_framework import serializers
 
-from ..serializers import OrderSerializer
+from ..serializers import ItemSerializer, OrderSerializer, RoundSerializer
 from ..models import Order, OrderEvent, Round
 
 
@@ -40,7 +40,30 @@ class HistoryEvent(serializers.ModelSerializer):
         fields = ["id", "actor_id", "action", "created_at", "batch_id"]
 
 
+class StaffBillItem(ItemSerializer):
+    image_url = serializers.SerializerMethodField()
+    line_total = serializers.SerializerMethodField()
+
+    class Meta(ItemSerializer.Meta):
+        fields = [*ItemSerializer.Meta.fields, "image_url", "line_total"]
+
+    def get_image_url(self, item) -> str:
+        # Only the register loads current menu photos. Printed receipts use the bill snapshot.
+        product = getattr(item, "menu_product", None)
+        if not product:
+            return ""
+        return f"/api/images/{product.image_id}/" if product.image_id else product.image_url
+
+    def get_line_total(self, item) -> str:
+        return format(Decimal(item.unit_price) * item.quantity, ".2f")
+
+
+class StaffBillRound(RoundSerializer):
+    items = StaffBillItem(many=True)
+
+
 class StaffBill(OrderSerializer):
+    rounds = StaffBillRound(many=True)
     payments = serializers.SerializerMethodField()
     events = HistoryEvent(many=True)
     service_table = serializers.SerializerMethodField()
@@ -56,13 +79,6 @@ class StaffBill(OrderSerializer):
 
     def get_payments(self, order) -> list[dict]:
         return [allocation_details(p) for p in order.payments.all()]
-
-    def to_representation(self, instance):
-        data = super().to_representation(instance)
-        for batch in data["rounds"]:
-            for item in batch["items"]:
-                item["line_total"] = format(Decimal(item["unit_price"]) * item["quantity"], ".2f")
-        return data
 
 
 def allocation_details(p) -> dict:

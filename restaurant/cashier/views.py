@@ -1,3 +1,4 @@
+from django.db.models import Prefetch
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
 from rest_framework import viewsets
 from rest_framework.exceptions import ValidationError
@@ -6,7 +7,7 @@ from rest_framework.views import APIView
 
 from .. import openapi, queries
 from ..api import checked
-from ..models import Order, Round
+from ..models import Order, Product, Round
 from .history import BillFilters, filter_bills
 from ..serializers import OrderSerializer
 from . import services
@@ -62,7 +63,11 @@ class Orders(viewsets.ReadOnlyModelViewSet):
         if params.get("payable") in ("true", "1"):
             orders = orders.filter(status="open").exclude(
                 rounds__status__in=["submitted", "accepted", "preparing", "ready"])
-        return orders.distinct().prefetch_related("payments__collection__actor", "payments__tender", "events")
+        photos = Product.objects.filter(restaurant_id=self.request.user.restaurant_id).only("image_id", "image_url")
+        return orders.distinct().prefetch_related(
+            "payments__collection__actor", "payments__tender", "events",
+            Prefetch("rounds__items__product", queryset=photos, to_attr="menu_product"),
+        )
 
 
 @extend_schema(tags=[openapi.CASHIER_API])

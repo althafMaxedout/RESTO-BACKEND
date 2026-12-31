@@ -31,6 +31,17 @@ class RestaurantTests(APITestCase):
         self.guest = APIClient()
         self.client.force_authenticate(self.cashier)
 
+    def test_cashier_bill_photo_uses_menu_but_price_stays_on_the_order(self):
+        order = self.send()
+        self.food.image_url = "https://example.org/tea.jpg"
+        self.food.price = "18.00"
+        self.food.save(update_fields=["image_url", "price"])
+        bill = self.client.get(f"/api/orders/{order['id']}/").json()
+        line = bill["rounds"][0]["items"][0]
+        self.assertEqual(line["image_url"], self.food.image_url)
+        self.assertEqual(line["line_total"], "25.00")
+        self.assertNotIn("image_url", order["rounds"][0]["items"][0])
+
     def payload(self):
         return {
             **self.coords, "request_id": str(uuid4()), "note": "Less sugar",

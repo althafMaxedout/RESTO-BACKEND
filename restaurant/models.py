@@ -93,6 +93,8 @@ class User(AbstractUser):
 
     restaurant = models.ForeignKey(Restaurant, on_delete=models.PROTECT, null=True, blank=True)
     role = models.CharField(max_length=12, choices=Role, blank=True)
+    can_view_tables = models.BooleanField(default=True)
+    can_add_products = models.BooleanField(default=False)
     can_collect = models.BooleanField(default=True)
     can_cancel = models.BooleanField(default=True)
     can_transfer = models.BooleanField(default=False)

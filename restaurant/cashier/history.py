@@ -115,7 +115,11 @@ class Register(APIView):
         zone = ZoneInfo(shop.time_zone)
         day = timezone.localdate(timezone=zone)
         start = datetime.combine(day, time.min, zone)
-        permissions = {p: may(user, "can_" + p) for p in ("collect", "cancel", "transfer", "reprint", "view_totals")}
+        permissions = {
+            key: may(user, "can_" + key)
+            for key in ("collect", "cancel", "transfer", "reprint", "view_totals", "view_tables", "add_products")
+        }
+        permissions["transfer"] = permissions["transfer"] and permissions["view_tables"]
         totals = None
         if permissions["view_totals"]:
             rows = ledger_for(user).filter(collection__actor=user, collection__created_at__gte=start,

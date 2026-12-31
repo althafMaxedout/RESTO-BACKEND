@@ -61,6 +61,8 @@ class RestaurantTests(APITestCase):
         self.send(visit=str(uuid4()), status=409)
         second = self.send(seat=self.second, visit=str(uuid4()))
         self.assertNotEqual(order["id"], second["id"])
+        self.cashier.can_add_products = True
+        self.cashier.save(update_fields=["can_add_products"])
         res = self.client.patch(f"/api/products/{self.food.pk}/", {"price": "15.00"}, format="json")
         self.assertEqual(res.status_code, 200, res.content)
         more = self.send()

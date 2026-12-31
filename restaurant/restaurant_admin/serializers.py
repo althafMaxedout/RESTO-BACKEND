@@ -14,7 +14,7 @@ class CashierSerializer(StaffSerializer):
 
     class Meta(StaffSerializer.Meta):
         fields = [*StaffSerializer.Meta.fields, "password", "can_collect", "can_cancel", "can_transfer",
-                  "can_view_totals", "can_reprint"]
+                  "can_view_totals", "can_reprint", "can_view_tables", "can_add_products"]
         read_only_fields = ["role"]
 
     def validate_email(self, value):

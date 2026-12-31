@@ -47,6 +47,16 @@ def may(user, permission):
     return has_restaurant_role(user) and (user.role == User.Role.ADMIN or getattr(user, permission))
 
 
-class CanTransfer(IsStaff):
+class CanViewTables(IsStaff):
     def has_permission(self, request, view):
-        return may(request.user, "can_transfer")
+        return may(request.user, "can_view_tables")
+
+
+class CanManageProducts(IsStaff):
+    def has_permission(self, request, view):
+        return may(request.user, "can_add_products")
+
+
+class CanTransfer(CanViewTables):
+    def has_permission(self, request, view):
+        return super().has_permission(request, view) and may(request.user, "can_transfer")

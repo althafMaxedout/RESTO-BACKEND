@@ -6,7 +6,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .. import openapi, queries, services
-from ..access import IsOwner, IsStaff
+from ..access import CanManageProducts, CanViewTables, IsOwner, IsStaff
 from ..api import ManagedResource, checked
 from ..models import DiningArea, DiningTable, Feedback, Product, User
 from .removal import OwnerRemoval, remove_product, remove_table
@@ -59,13 +59,21 @@ class Cashiers(ManagedResource):
 @extend_schema_view(
     list=extend_schema(summary="List menu products", parameters=[ProductFilters]),
     retrieve=extend_schema(summary="View a menu product"),
-    create=extend_schema(summary="Add a menu product"),
-    partial_update=extend_schema(summary="Edit or hide a menu product"),
+    create=extend_schema(summary="Add a menu product", description=(
+        "Restaurant owner or cashier with can_add_products. Cashiers submit name, category, price, "
+        "and optionally description, image_url, is_veg and available."
+    )),
+    partial_update=extend_schema(summary="Edit or hide a menu product (owner or can_add_products)"),
 )
 class Products(OwnerRemoval, CatalogResource):
     perform_destroy = staticmethod(remove_product)
     queryset = Product.objects.none()
     permission_classes = [IsStaff]
+
+    def get_permissions(self):
+        if self.action in ("create", "partial_update", "update"):
+            return [CanManageProducts()]
+        return super().get_permissions()
 
     def get_serializer_class(self):
         if getattr(self, "swagger_fake_view", False) or self.request.user.role == User.Role.ADMIN:
@@ -80,7 +88,7 @@ class Products(OwnerRemoval, CatalogResource):
 
 @extend_schema_view(
     list=extend_schema(
-        tags=[openapi.ADMIN_API, openapi.CASHIER_API], summary="List tables and seat occupancy",
+        tags=[openapi.ADMIN_API, openapi.CASHIER_API], summary="List tables and seat occupancy (owner or can_view_tables)",
     ),
     retrieve=extend_schema(
         tags=[openapi.ADMIN_API, openapi.CASHIER_API], summary="View a table and its seats",
@@ -94,7 +102,7 @@ class Tables(OwnerRemoval, CatalogResource):
     serializer_class = TableSerializer
 
     def get_permissions(self):
-        return [IsStaff()] if self.action in ("list", "retrieve") else [IsOwner()]
+        return [CanViewTables()] if self.action in ("list", "retrieve") else [IsOwner()]
 
     def get_queryset(self):
         return queries.tables_with_occupancy(self.request.user.restaurant_id)

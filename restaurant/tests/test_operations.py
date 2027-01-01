@@ -1,9 +1,10 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from importlib import import_module
 from io import BytesIO
 from unittest.mock import patch
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from django.apps import apps
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -438,6 +439,13 @@ class OperationsTests(APITestCase):
         self.post("collections/", dict(payload, payments=[{"method": "upi", "amount": "11.60"}]), 409)
         self.assertEqual(Collection.objects.count(), 1)
         self.assertEqual(self.client.get("/api/orders/?payable=1").json()["count"], 2)
+        day = Collection.objects.get().created_at.astimezone(ZoneInfo(self.shop.time_zone)).date()
+        partial_history = "/api/orders/?status=open&payment=partial&method=cash"
+        rows = self.client.get(f"{partial_history}&start={day}&end={day}").json()["results"]
+        self.assertEqual([(row["id"], row["payment_status"]) for row in rows], [(a["id"], "partial")])
+        self.assertEqual([(payment["method"], payment["amount"]) for payment in rows[0]["payments"]],
+                         [("cash", "11.60")])
+        self.assertEqual(self.client.get(f"{partial_history}&start={day + timedelta(days=1)}").json()["count"], 0)
         self.client.force_authenticate(self.owner)
         self.assertEqual(self.client.get("/api/reports/overview/").json()["outstanding"], "34.80")
         self.assertEqual(self.client.get("/api/tables/").json()["results"][0]["seats"][0]["outstanding"], "11.60")

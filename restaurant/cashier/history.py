@@ -53,12 +53,17 @@ def apply_filters(qs, request, ledger=False):
             where[prefix + key] = params[name]
     if "method" in params:
         where["method" if ledger else "payments__method"] = params["method"]
+    date_field = "closed_at"
+    if ledger:
+        date_field = "collection__created_at"
+    elif request.query_params.get("payment") == "partial":
+        # A part-paid bill is still open, so use the date its payment was collected.
+        date_field = "payments__collection__created_at"
     for field in ("start", "end"):
         if field in params:
             zone = ZoneInfo(request.user.restaurant.time_zone)
             day = datetime.combine(params[field], time.min, zone)
-            date = "collection__created_at" if ledger else "closed_at"
-            where[date + ("__gte" if field == "start" else "__lt")] = day if field == "start" else day + timedelta(days=1)
+            where[date_field + ("__gte" if field == "start" else "__lt")] = day if field == "start" else day + timedelta(days=1)
     return qs.filter(**where)
 
 

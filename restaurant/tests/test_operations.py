@@ -15,7 +15,7 @@ import qrcode
 from rest_framework.test import APITestCase, APIClient
 
 from restaurant.models import (
-    Allocation, Category, Collection, DiningTable, Order, Product, Restaurant, Seat, User,
+    Allocation, BillRefund, Category, Collection, DiningTable, Order, OrderEvent, Product, Restaurant, Seat, User,
 )
 from restaurant.customer.pricing import ProductChoices
 from restaurant.scheduling import open_hours
@@ -66,6 +66,61 @@ class OperationsTests(APITestCase):
                                    HTTP_X_VISIT_ID=self.visit, format="json")
         self.assertEqual(response.status_code, expected, response.content)
         return response.json()
+
+    def test_record_full_refund_and_include_cancelled_bills_in_history(self):
+        bill = self.served(self.seat)
+        cancelled = self.send(self.second)
+        round_id = cancelled["rounds"][0]["id"]
+        self.patch(f'orders/{cancelled["id"]}/rounds/{round_id}/', {"status": "cancelled", "reason": "Duplicate order"})
+        self.post("collections/", {
+            "request_id": str(uuid4()),
+            "bills": [{"order_id": bill["id"], "outstanding": "23.20", "amount": "23.20"}],
+            "payments": [
+                {"method": "cash", "amount": "10.00", "cash_received": "20.00"},
+                {"method": "upi", "amount": "13.20", "reference": "payment-42"},
+            ],
+        })
+        account = f"cashiers/{self.cashier.pk}/"
+        path = f'orders/{bill["id"]}/refund/'
+        request = {"reason": "Guest requested return", "reference": "return-42", "confirmed": True}
+        self.client.force_authenticate(self.cashier)
+        self.post(path, request, 403)
+        self.client.force_authenticate(self.other)
+        self.post(path, request, 404)
+        self.client.force_authenticate(self.owner)
+        self.patch(account, {"can_refund": True})
+        self.cashier.refresh_from_db()
+        self.client.force_authenticate(self.cashier)
+        self.assertTrue(self.client.get("/api/register/").json()["permissions"]["refund"])
+        self.post(path, dict(request, confirmed=False), 400)
+        self.post(f'orders/{cancelled["id"]}/refund/', request, 409)
+
+        initial = self.client.get(f'/api/orders/{bill["id"]}/').json()
+        self.assertEqual(initial["refund_quote"]["amount"], "23.20")
+        self.assertIsNone(initial["refund"])
+        refund = self.post(path, request)["refund"]
+        self.assertEqual(refund["amount"], "23.20")
+        self.assertEqual(refund["methods"], [
+            {"method": "cash", "amount": "10.00"}, {"method": "upi", "amount": "13.20"},
+        ])
+        self.assertEqual(refund["operator"], self.cashier.username)
+        self.assertEqual(refund["reference"], "RETURN-42")
+        self.assertEqual(self.post(path, request)["refund"]["id"], refund["id"])
+        self.post(path, dict(request, reason="Different refund"), 409)
+        self.assertEqual(BillRefund.objects.count(), 1)
+        self.assertEqual(Allocation.objects.filter(order_id=bill["id"]).count(), 2)
+        self.assertEqual(OrderEvent.objects.filter(order_id=bill["id"], action="refunded").count(), 1)
+        self.assertEqual(Order.objects.get(pk=bill["id"]).status, Order.Status.PAID)
+
+        def history(kind):
+            return self.client.get(f"/api/orders/?history={kind}").json()["results"]
+
+        self.assertEqual({row["id"] for row in history("all")}, {bill["id"], cancelled["id"]})
+        self.assertEqual(history("paid"), [])
+        self.assertEqual([row["id"] for row in history("refunded")], [bill["id"]])
+        self.assertEqual([row["id"] for row in history("cancelled")], [cancelled["id"]])
+        self.assertEqual(self.client.get("/api/orders/?status=paid").json()["count"], 1)
+        self.assertEqual(self.post(f'orders/{bill["id"]}/receipt/', {})["bill"]["refund"]["id"], refund["id"])
 
     def test_register_tools_are_independent_and_scoped(self):
         account = f"cashiers/{self.cashier.pk}/"

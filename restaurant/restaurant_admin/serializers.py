@@ -13,7 +13,7 @@ class CashierSerializer(StaffSerializer):
     email = serializers.EmailField(max_length=254, required=False, allow_blank=True)
 
     class Meta(StaffSerializer.Meta):
-        fields = [*StaffSerializer.Meta.fields, "password", "can_collect", "can_cancel", "can_transfer",
+        fields = [*StaffSerializer.Meta.fields, "password", "can_collect", "can_cancel", "can_refund", "can_transfer",
                   "can_view_totals", "can_reprint", "can_view_tables", "can_add_products", "can_add_items"]
         read_only_fields = ["role"]
 

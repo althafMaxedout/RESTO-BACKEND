@@ -98,6 +98,7 @@ class User(AbstractUser):
     can_add_items = models.BooleanField(default=False)
     can_collect = models.BooleanField(default=True)
     can_cancel = models.BooleanField(default=True)
+    can_refund = models.BooleanField(default=False)
     can_transfer = models.BooleanField(default=False)
     can_reprint = models.BooleanField(default=True)
     can_view_totals = models.BooleanField(default=True)
@@ -476,6 +477,23 @@ class Allocation(models.Model):
 
     class Meta:
         constraints = [models.CheckConstraint(condition=Q(amount__gt=0), name="positive_allocation")]
+
+
+class BillRefund(models.Model):
+    """A full return of funds already collected on one bill."""
+
+    order = models.OneToOneField(Order, on_delete=models.PROTECT, related_name="refund")
+    actor = models.ForeignKey(User, on_delete=models.PROTECT)
+    operator = models.CharField(max_length=301)
+    amount = models.DecimalField(max_digits=16, decimal_places=2)
+    currency = models.CharField(max_length=3)
+    methods = models.JSONField()
+    reason = models.CharField(max_length=300)
+    reference = models.CharField(max_length=64, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.CheckConstraint(condition=Q(amount__gt=0), name="positive_bill_refund")]
 
 
 class OrderEvent(models.Model):

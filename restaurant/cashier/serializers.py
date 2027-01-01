@@ -1,9 +1,11 @@
 from decimal import Decimal
 
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from ..serializers import ItemSerializer, OrderSerializer, RoundSerializer
 from ..models import Order, OrderEvent, Round
+from .queries import refund_quote
 
 
 class StatusChange(serializers.Serializer):
@@ -62,11 +64,37 @@ class StaffBillRound(RoundSerializer):
     items = StaffBillItem(many=True)
 
 
+class RefundMethod(serializers.Serializer):
+    method = serializers.ChoiceField(choices=Order.Method.choices)
+    amount = serializers.DecimalField(max_digits=16, decimal_places=2)
+
+
+class RefundQuote(serializers.Serializer):
+    amount = serializers.DecimalField(max_digits=16, decimal_places=2)
+    currency = serializers.CharField()
+    methods = RefundMethod(many=True)
+
+
+class RefundDetails(RefundQuote):
+    id = serializers.IntegerField()
+    operator = serializers.CharField()
+    reason = serializers.CharField()
+    reference = serializers.CharField()
+    at = serializers.DateTimeField(source="created_at")
+
+
 class StaffBill(OrderSerializer):
     rounds = StaffBillRound(many=True)
     payments = serializers.SerializerMethodField()
     events = HistoryEvent(many=True)
     service_table = serializers.SerializerMethodField()
+    refund = RefundDetails(read_only=True, allow_null=True)
+    refund_quote = serializers.SerializerMethodField()
+
+    @extend_schema_field(RefundQuote(allow_null=True))
+    def get_refund_quote(self, order):
+        quote = refund_quote(order) if getattr(order, "refund", None) is None else None
+        return RefundQuote(quote).data if quote else None
 
     def get_service_table(self, order) -> int:
         table = order.seat.table
@@ -75,7 +103,7 @@ class StaffBill(OrderSerializer):
     waiter = serializers.CharField(source="seat.table.waiter")
 
     class Meta(OrderSerializer.Meta):
-        fields = [*OrderSerializer.Meta.fields, "payments", "events", "waiter", "service_table"]
+        fields = [*OrderSerializer.Meta.fields, "payments", "events", "waiter", "service_table", "refund", "refund_quote"]
 
     def get_payments(self, order) -> list[dict]:
         return [allocation_details(p) for p in order.payments.all()]

@@ -1,4 +1,5 @@
-from django.db.models import Prefetch
+from django.db.models import OuterRef, Prefetch, Q, Subquery
+from django.db.models.functions import Coalesce
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
 from rest_framework import viewsets
 from rest_framework.exceptions import ValidationError
@@ -7,7 +8,7 @@ from rest_framework.views import APIView
 
 from .. import openapi, queries
 from ..api import checked
-from ..models import Order, Product, Round
+from ..models import Allocation, Order, Product, Round
 from .history import BillFilters, filter_bills
 from ..serializers import OrderSerializer
 from . import services
@@ -15,10 +16,20 @@ from .queries import events_after
 from .serializers import StaffBill, EventQuery, EventSerializer, Payment as PaymentDetails, StatusChange
 
 
+HISTORY_FILTERS = {
+    "all": Q(status__in=[Order.Status.PAID, Order.Status.CANCELLED]) | Q(status=Order.Status.OPEN, collected__gt=0),
+    "paid": Q(status=Order.Status.PAID, refund__isnull=True),
+    "cancelled": Q(status=Order.Status.CANCELLED),
+    "refunded": Q(refund__isnull=False),
+    "partial": Q(status=Order.Status.OPEN, collected__gt=0),
+}
+
+
 @extend_schema(tags=[openapi.CASHIER_API])
 @extend_schema_view(
     list=extend_schema(
         summary="List bills", parameters=[BillFilters, OpenApiParameter("status", str, enum=Order.Status.values),
+            OpenApiParameter("history", str, enum=list(HISTORY_FILTERS), description="Filter billing history by its effective status."),
             OpenApiParameter("search", str), OpenApiParameter("stage", str, enum=[*Round.Status.values, "rejected"]), OpenApiParameter("payable", bool),
             OpenApiParameter("payment", str, enum=["paid", "partial", "unpaid"])],
     ),
@@ -30,13 +41,22 @@ class Orders(viewsets.ReadOnlyModelViewSet):
     lookup_value_regex = r"[0-9]{1,18}"
 
     def get_queryset(self):
-        orders = filter_bills(queries.staff_orders(self.request.user.restaurant_id), self.request)
-        status = self.request.query_params.get("status")
+        params = self.request.query_params
+        orders = queries.staff_orders(self.request.user.restaurant_id)
+        history = params.get("history")
+        if history is not None:
+            if history not in HISTORY_FILTERS:
+                raise ValidationError({"history": "Choose a valid billing history status."})
+            last_payment = Allocation.objects.filter(order_id=OuterRef("pk")).order_by("-collection__created_at")
+            orders = orders.filter(HISTORY_FILTERS[history]).annotate(history_at=Coalesce(
+                "refund__created_at", "closed_at", Subquery(last_payment.values("collection__created_at")[:1]), "opened_at",
+            )).order_by("-history_at", "-pk")
+        orders = filter_bills(orders, self.request, history_date="history_at" if history is not None else None)
+        status = params.get("status")
         if status is not None:
             if status not in Order.Status.values:
                 raise ValidationError({"status": "Expected open, paid or cancelled."})
             orders = orders.filter(status=status)
-        params = self.request.query_params
         stage = params.get("stage")
         if stage == "rejected":
             orders = orders.filter(rounds__rejected=True)
@@ -54,7 +74,6 @@ class Orders(viewsets.ReadOnlyModelViewSet):
         elif payment:
             raise ValidationError({"payment": "Choose paid, partial or unpaid."})
         if params.get("search"):
-            from django.db.models import Q
             value = params["search"].strip().lstrip("#")
             if value.isascii() and value.isdigit() and len(value) <= 18:
                 orders = orders.filter(Q(pk=value) | Q(seat__table__number=value) | Q(seat__number=value))
@@ -64,7 +83,7 @@ class Orders(viewsets.ReadOnlyModelViewSet):
             orders = orders.filter(status="open").exclude(
                 rounds__status__in=["submitted", "accepted", "preparing", "ready"])
         photos = Product.objects.filter(restaurant_id=self.request.user.restaurant_id).only("image_id", "image_url")
-        return orders.distinct().prefetch_related(
+        return orders.distinct().select_related("refund", "seat__table__restaurant").prefetch_related(
             "payments__collection__actor", "payments__tender", "events",
             Prefetch("rounds__items__product", queryset=photos, to_attr="menu_product"),
         )

@@ -44,7 +44,7 @@ class BillFilters(serializers.Serializer):
         return attrs
 
 
-def apply_filters(qs, request, ledger=False):
+def apply_filters(qs, request, ledger=False, history_date=None):
     params = checked(BillFilters, request.query_params)
     prefix = "order__" if ledger else ""
     where = {}
@@ -54,7 +54,9 @@ def apply_filters(qs, request, ledger=False):
     if "method" in params:
         where["method" if ledger else "payments__method"] = params["method"]
     date_field = "closed_at"
-    if ledger:
+    if history_date:
+        date_field = history_date
+    elif ledger:
         date_field = "collection__created_at"
     elif request.query_params.get("payment") == "partial":
         # A part-paid bill is still open, so use the date its payment was collected.
@@ -64,11 +66,15 @@ def apply_filters(qs, request, ledger=False):
             zone = ZoneInfo(request.user.restaurant.time_zone)
             day = datetime.combine(params[field], time.min, zone)
             where[date_field + ("__gte" if field == "start" else "__lt")] = day if field == "start" else day + timedelta(days=1)
+    if history_date and "method" in params:
+        from django.db.models import Q
+        method = where.pop("payments__method")
+        qs = qs.filter(Q(payments__method=method) | Q(payments__isnull=True, payment_method=method))
     return qs.filter(**where)
 
 
-def filter_bills(orders, request):
-    return apply_filters(orders, request)
+def filter_bills(orders, request, history_date=None):
+    return apply_filters(orders, request, history_date=history_date)
 
 
 def ledger_for(user):
@@ -122,7 +128,7 @@ class Register(APIView):
         start = datetime.combine(day, time.min, zone)
         permissions = {
             key: may(user, "can_" + key)
-            for key in ("collect", "cancel", "transfer", "reprint", "view_totals", "view_tables", "add_products", "add_items")
+            for key in ("collect", "cancel", "refund", "transfer", "reprint", "view_totals", "view_tables", "add_products", "add_items")
         }
         permissions["transfer"] = permissions["transfer"] and permissions["view_tables"]
         totals = None
@@ -169,7 +175,7 @@ class PrintBill(APIView):
     def post(self, request, pk):
         user = request.user
         shop = lock_restaurant(user.restaurant_id)
-        order = get_object_or_404(staff_orders(shop.pk).prefetch_related(
+        order = get_object_or_404(staff_orders(shop.pk).select_related("refund", "seat__table__restaurant").prefetch_related(
             "payments__collection__actor", "payments__tender", "events"), pk=pk)
         if order.status == Order.Status.CANCELLED:
             raise Conflict("This bill was cancelled.")

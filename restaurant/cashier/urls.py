@@ -3,6 +3,7 @@ from rest_framework.routers import SimpleRouter
 
 from .billing import Collect
 from .items import BillItems
+from .refunds import RefundBill
 from .history import Payments, PrintBill, Reconcile, Register, UpiCode
 from .views import Events, Orders, Payment, RoundUpdate
 
@@ -16,6 +17,7 @@ urlpatterns = [
     path("payments/", Payments.as_view()),
     path("orders/<int:pk>/items/", BillItems.as_view()),
     path("orders/<int:pk>/receipt/", PrintBill.as_view()),
+    path("orders/<int:pk>/refund/", RefundBill.as_view()),
     path("orders/<int:pk>/upi-qr/", UpiCode.as_view()),
     path("orders/<int:pk>/rounds/<int:batch_id>/", RoundUpdate.as_view()),
     path("orders/<int:pk>/payment/", Payment.as_view()),

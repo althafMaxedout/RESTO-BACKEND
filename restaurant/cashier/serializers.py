@@ -44,10 +44,9 @@ class HistoryEvent(serializers.ModelSerializer):
 
 class StaffBillItem(ItemSerializer):
     image_url = serializers.SerializerMethodField()
-    line_total = serializers.SerializerMethodField()
 
     class Meta(ItemSerializer.Meta):
-        fields = [*ItemSerializer.Meta.fields, "image_url", "line_total"]
+        fields = [*ItemSerializer.Meta.fields, "image_url"]
 
     def get_image_url(self, item) -> str:
         # Only the register loads current menu photos. Printed receipts use the bill snapshot.
@@ -55,9 +54,6 @@ class StaffBillItem(ItemSerializer):
         if not product:
             return ""
         return f"/api/images/{product.image_id}/" if product.image_id else product.image_url
-
-    def get_line_total(self, item) -> str:
-        return format(Decimal(item.unit_price) * item.quantity, ".2f")
 
 
 class StaffBillRound(RoundSerializer):

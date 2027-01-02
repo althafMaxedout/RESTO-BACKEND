@@ -135,10 +135,15 @@ class FeedbackSerializer(serializers.ModelSerializer):
 
 
 class ItemSerializer(serializers.ModelSerializer):
+    line_total = serializers.SerializerMethodField()
+
+    def get_line_total(self, item) -> str:
+        return format(item.unit_price * item.quantity, ".2f")
+
     class Meta:
         model = LineItem
         fields = ["id", "product_id", "name", "unit_price", "quantity", "variant_name", "addons",
-                  "settled_quantity", "base_price"]
+                  "settled_quantity", "base_price", "line_total"]
 
 
 class RoundSerializer(serializers.ModelSerializer):

@@ -61,6 +61,57 @@ class RestaurantTests(APITestCase):
         self.assertEqual(response.status_code, expected, response.content)
         return response.json()
 
+    def test_waiter_service_handoff_and_visit_bill(self):
+        self.client.force_authenticate(self.owner)
+        waiter_data = {"username": "server", "password": "StillRiver-56-Test", "email": "server@example.com"}
+        created = self.client.post("/api/waiters/", waiter_data, format="json")
+        self.assertEqual(created.status_code, 201, created.content)
+        self.assertEqual(created.json()["role"], "waiter")
+        self.assertEqual(self.client.get("/api/cashiers/").json()["count"], 1)
+
+        waiter = APIClient()
+        login = waiter.post("/api/auth/login/", {
+            "email": waiter_data["email"], "password": waiter_data["password"], "role": "waiter",
+        }, format="json")
+        self.assertEqual(login.status_code, 200, login.content)
+        waiter.credentials(HTTP_AUTHORIZATION="Token " + login.json()["token"])
+        self.assertEqual(waiter.get("/api/me/").json()["user"]["role"], "waiter")
+        for path in ("orders/", "payments/", "register/", "waiters/"):
+            self.assertEqual(waiter.get("/api/" + path).status_code, 403)
+
+        order = self.send()
+        bill_id = order["id"]
+        round_id = order["rounds"][0]["id"]
+        order_path = f"/api/waiter/orders/{bill_id}/"
+        self.assertEqual(waiter.get("/api/waiter/orders/").json()["count"], 1)
+        self.assertEqual(waiter.post(order_path + f"rounds/{round_id}/serve/").status_code, 409)
+        self.assertEqual(waiter.post(order_path + "handoff/").status_code, 409)
+        other_waiter = APIClient()
+        other_waiter.force_authenticate(User.objects.create_user("other-waiter", role="waiter", restaurant=self.other))
+        self.assertEqual(other_waiter.get("/api/waiter/orders/").json()["count"], 0)
+        self.assertEqual(other_waiter.post(order_path + "handoff/").status_code, 404)
+
+        self.client.force_authenticate(self.cashier)
+        self.assertEqual(self.client.get("/api/waiter/orders/").status_code, 403)
+        for status in ("accepted", "preparing", "ready"):
+            self.transition(order, status)
+        served = waiter.post(order_path + f"rounds/{round_id}/serve/")
+        self.assertEqual(served.status_code, 200, served.content)
+        self.assertEqual(served.json()["rounds"][0]["status"], "served")
+        first = waiter.post(order_path + "handoff/")
+        second = waiter.post(order_path + "handoff/")
+        self.assertEqual(first.status_code, 200, first.content)
+        self.assertEqual(second.json()["bill_requested_at"], first.json()["bill_requested_at"])
+        self.assertEqual(OrderEvent.objects.filter(order_id=bill_id, action="bill_requested").count(), 1)
+
+        self.assertEqual(self.client.get("/api/orders/?status=open&search=chai").json()["results"][0]["id"], bill_id)
+        guest_path = f"/api/menu/{self.seat.code}/order/"
+        bill = self.guest.get(guest_path, HTTP_X_VISIT_ID=self.visit).json()
+        self.assertEqual(bill["bill_requested_at"], first.json()["bill_requested_at"])
+        self.assertEqual(bill["rounds"][0]["items"][0]["line_total"], "25.00")
+        self.assertEqual(bill["outstanding"], "25.00")
+        self.assertEqual(self.guest.get(guest_path, HTTP_X_VISIT_ID=str(uuid4())).status_code, 404)
+
     def test_price_snapshots_retries_and_separate_seats(self):
         payload = self.payload()
         order = self.send(payload)

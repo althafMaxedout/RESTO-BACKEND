@@ -47,6 +47,10 @@ After a seat is verified, a restaurant without location checks loads its menu au
 
 The table QR and selected seat both load the current appearance from `GET /api/menu/{code}/`. A customer can reopen the menu or select **Refresh menu** after changes. The scanner stays generic until Django identifies the restaurant. The installed app icon remains shared.
 
+## Database files
+
+Django uses `db.sqlite3` in the backend root for local development. Store SQLite snapshots under `var/backups/sqlite/` so the root contains only the active database. Git ignores both the active database and the snapshots. Django migrations live in `restaurant/migrations/`.
+
 ## Local startup
 
 Run Django from `Restaurat_project`:

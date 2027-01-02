@@ -7,6 +7,7 @@ api = [
     path("", include("restaurant.identity.urls")),
     path("", include("restaurant.restaurant_admin.urls")),
     path("", include("restaurant.cashier.urls")),
+    path("waiter/", include("restaurant.waiter.urls")),
     path("", include("restaurant.customer.urls")),
 ]
 

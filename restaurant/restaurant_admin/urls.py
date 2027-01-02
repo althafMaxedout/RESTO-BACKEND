@@ -1,7 +1,7 @@
 from django.urls import include, path
 from rest_framework.routers import SimpleRouter
 
-from .views import Areas, Cashiers, FeedbackList, Overview, Products, RestaurantSettings, Sales, Tables
+from .views import Areas, Cashiers, FeedbackList, Overview, Products, RestaurantSettings, Sales, Tables, Waiters
 from .removal import RemoveVariant
 
 from .analytics import Analytics
@@ -13,6 +13,7 @@ router.register("areas", Areas, basename="area")
 router.register("categories", Categories, basename="category")
 router.register("addon-groups", Groups, basename="addon-group")
 router.register("cashiers", Cashiers, basename="cashier")
+router.register("waiters", Waiters, basename="waiter")
 router.register("products", Products, basename="product")
 router.register("tables", Tables, basename="table")
 

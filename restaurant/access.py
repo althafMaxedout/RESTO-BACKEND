@@ -33,9 +33,19 @@ def has_restaurant_role(user):
             and user.role in User.Role.values and not user.is_superuser and not user.is_staff)
 
 
-class IsStaff(BasePermission):
+class IsRestaurantMember(BasePermission):
     def has_permission(self, request, view):
         return has_restaurant_role(request.user)
+
+
+class IsStaff(IsRestaurantMember):
+    def has_permission(self, request, view):
+        return super().has_permission(request, view) and request.user.role in (User.Role.ADMIN, User.Role.CASHIER)
+
+
+class IsWaiter(IsRestaurantMember):
+    def has_permission(self, request, view):
+        return super().has_permission(request, view) and request.user.role == User.Role.WAITER
 
 
 class IsOwner(IsStaff):
@@ -44,7 +54,9 @@ class IsOwner(IsStaff):
 
 
 def may(user, permission):
-    return has_restaurant_role(user) and (user.role == User.Role.ADMIN or getattr(user, permission))
+    return has_restaurant_role(user) and (
+        user.role == User.Role.ADMIN or (user.role == User.Role.CASHIER and getattr(user, permission))
+    )
 
 
 class CanViewTables(IsStaff):

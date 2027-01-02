@@ -8,13 +8,12 @@ from ..serializers import StaffSerializer
 from ..services import Conflict
 
 
-class CashierSerializer(StaffSerializer):
+class StaffAccountSerializer(StaffSerializer):
     password = serializers.CharField(write_only=True, trim_whitespace=False, max_length=256)
     email = serializers.EmailField(max_length=254, required=False, allow_blank=True)
 
     class Meta(StaffSerializer.Meta):
-        fields = [*StaffSerializer.Meta.fields, "password", "can_collect", "can_cancel", "can_refund", "can_transfer",
-                  "can_view_totals", "can_reprint", "can_view_tables", "can_add_products", "can_add_items"]
+        fields = [*StaffSerializer.Meta.fields, "password"]
         read_only_fields = ["role"]
 
     def validate_email(self, value):
@@ -30,7 +29,7 @@ class CashierSerializer(StaffSerializer):
         return attrs
 
     def create(self, validated_data):
-        return User.objects.create_user(role=User.Role.CASHIER, **validated_data)
+        return User.objects.create_user(role=self.staff_role, **validated_data)
 
     @transaction.atomic
     def update(self, instance, validated_data):
@@ -41,6 +40,18 @@ class CashierSerializer(StaffSerializer):
         if validated_data.get("is_active") is False:
             Token.objects.filter(user=instance).delete()
         return super().update(instance, validated_data)
+
+
+class CashierSerializer(StaffAccountSerializer):
+    staff_role = User.Role.CASHIER
+
+    class Meta(StaffAccountSerializer.Meta):
+        fields = [*StaffAccountSerializer.Meta.fields, "can_collect", "can_cancel", "can_refund", "can_transfer",
+                  "can_view_totals", "can_reprint", "can_view_tables", "can_add_products", "can_add_items"]
+
+
+class WaiterSerializer(StaffAccountSerializer):
+    staff_role = User.Role.WAITER
 
 
 class SeatSerializer(serializers.ModelSerializer):

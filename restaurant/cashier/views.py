@@ -77,8 +77,11 @@ class Orders(viewsets.ReadOnlyModelViewSet):
             value = params["search"].strip().lstrip("#")
             if value.isascii() and value.isdigit() and len(value) <= 18:
                 orders = orders.filter(Q(pk=value) | Q(seat__table__number=value) | Q(seat__number=value))
-            else:
-                orders = orders.filter(rounds__items__name__icontains=value[:120])
+            elif value:
+                orders = orders.filter(
+                    Q(rounds__items__name__icontains=value[:120])
+                    | Q(rounds__items__variant_name__icontains=value[:120])
+                )
         if params.get("payable") in ("true", "1"):
             orders = orders.filter(status="open").exclude(
                 rounds__status__in=["submitted", "accepted", "preparing", "ready"])

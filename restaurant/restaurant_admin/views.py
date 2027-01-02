@@ -13,7 +13,7 @@ from .removal import OwnerRemoval, remove_product, remove_table
 from ..serializers import FeedbackSerializer, ProductSerializer, RestaurantSerializer
 from .catalog import CatalogProduct, CatalogResource, ProductFilters, catalog_page, menu_queryset
 from .queries import daily_sales, overview
-from .serializers import AreaSerializer, CashierSerializer, OverviewReport, ReportQuery, TableSerializer
+from .serializers import AreaSerializer, CashierSerializer, OverviewReport, ReportQuery, TableSerializer, WaiterSerializer
 
 
 @extend_schema(tags=[openapi.ADMIN_API])
@@ -50,9 +50,20 @@ class Cashiers(ManagedResource):
 
     def get_queryset(self):
         return User.objects.filter(
-            restaurant=self.request.user.restaurant, role=User.Role.CASHIER,
+            restaurant=self.request.user.restaurant, role=self.serializer_class.staff_role,
             is_staff=False, is_superuser=False,
         ).order_by("username")
+
+
+@extend_schema(tags=[openapi.ADMIN_API])
+@extend_schema_view(
+    list=extend_schema(summary="List waiter accounts"),
+    retrieve=extend_schema(summary="View a waiter account"),
+    create=extend_schema(summary="Add a waiter"),
+    partial_update=extend_schema(summary="Update, disable, or reset a waiter account"),
+)
+class Waiters(Cashiers):
+    serializer_class = WaiterSerializer
 
 
 @extend_schema(tags=[openapi.ADMIN_API, openapi.CASHIER_API])

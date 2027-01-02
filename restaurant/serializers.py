@@ -170,5 +170,5 @@ class OrderSerializer(serializers.ModelSerializer):
         model = Order
         fields = [
             "id", "table", "seat_number", "status", "opened_at", "closed_at", "rounds",
-            "total", "payment_method", "paid_amount", "collected", "outstanding", "payment_status",
+            "total", "payment_method", "paid_amount", "collected", "outstanding", "payment_status", "bill_requested_at",
         ]

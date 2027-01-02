@@ -90,6 +90,7 @@ class User(AbstractUser):
     class Role(models.TextChoices):
         ADMIN = "admin", "Restaurant admin"
         CASHIER = "cashier", "Cashier"
+        WAITER = "waiter", "Waiter"
 
     restaurant = models.ForeignKey(Restaurant, on_delete=models.PROTECT, null=True, blank=True)
     role = models.CharField(max_length=12, choices=Role, blank=True)
@@ -112,6 +113,10 @@ class User(AbstractUser):
             models.UniqueConstraint(
                 Lower("email"), condition=Q(role="cashier") & ~Q(email=""),
                 name="unique_cashier_email",
+            ),
+            models.UniqueConstraint(
+                Lower("email"), condition=Q(role="waiter") & ~Q(email=""),
+                name="unique_waiter_email",
             ),
             models.UniqueConstraint(
                 fields=["restaurant"], condition=Q(role="admin"),
@@ -338,6 +343,7 @@ class Order(models.Model):
     visit_hash = models.CharField(max_length=64, unique=True, editable=False)
     status = models.CharField(max_length=12, choices=Status, default=Status.OPEN)
     opened_at = models.DateTimeField(auto_now_add=True)
+    bill_requested_at = models.DateTimeField(null=True, blank=True)
     closed_at = models.DateTimeField(null=True)
     closed_by = models.ForeignKey(User, on_delete=models.PROTECT, null=True)
     payment_method = models.CharField(max_length=8, choices=[*Method.choices, ("mixed", "Mixed")], blank=True)

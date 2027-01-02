@@ -6,7 +6,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .. import openapi, queries
-from ..access import StaffToken, has_restaurant_role, rotate_token
+from ..access import IsRestaurantMember, StaffToken, has_restaurant_role, rotate_token
 from ..api import PublicView, checked
 from ..models import User
 from ..serializers import RestaurantSerializer, StaffSerializer
@@ -43,6 +43,8 @@ class Login(PublicView):
             if email is not None and locked.email.lower() != email:
                 raise AuthenticationFailed("Invalid staff credentials.")
             if required_role and locked.role != required_role:
+                if required_role == User.Role.WAITER:
+                    raise AuthenticationFailed("Sign in with a waiter account.")
                 raise AuthenticationFailed("Sign in with a restaurant admin account."
                                            if required_role == User.Role.ADMIN
                                            else "Sign in with a cashier account.")
@@ -55,6 +57,8 @@ class Login(PublicView):
 
 @extend_schema(tags=[openapi.STAFF_LOGIN])
 class Logout(APIView):
+    permission_classes = [IsRestaurantMember]
+
     @extend_schema(summary="Revoke the current staff token", request=None, responses={204: None})
     def post(self, request):
         request.auth.delete()
@@ -63,6 +67,8 @@ class Logout(APIView):
 
 @extend_schema(tags=[openapi.STAFF_LOGIN])
 class Profile(APIView):
+    permission_classes = [IsRestaurantMember]
+
     @extend_schema(summary="Check the signed-in account and restaurant", responses=openapi.profile)
     def get(self, request):
         return Response({
